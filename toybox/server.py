@@ -37,6 +37,7 @@ from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
+BUILTIN_SKILLS = ROOT / "directional_skills"
 TEMPLATE_PATH = ROOT / "WF.json"
 # Everything the user makes lives under DATA (Colab points it at Google Drive so a dropped runtime loses nothing).
 DATA = Path(os.environ.get("H3TOYBOX_DATA") or ROOT)
@@ -164,6 +165,7 @@ SKILL_NAMES = {
     "continuous_combat": "Fisher-连续战斗长镜头", "cinematic_gunfight": "兔子-电影枪战导演",
     "ning_wenwu": "宁版-文武双全", "drama_scene": "戏剧场面｜关系与潜台词",
     "situational_drama": "情境戏剧｜处境与铺垫回收", "zhenzhen_pov": "贞贞-POV剧情导演",
+    "product_ad": "产品广告｜竖屏快节奏・密集钩子・反转",
 }
 
 lock = threading.Lock()
@@ -844,22 +846,23 @@ def media_path(item):
 # ---------------------------------------------------------------- prompt rewriting
 
 def load_skills(cfg):
-    skills = []
-    base = Path(cfg["skills_dir"])
-    if base.is_dir():
-        for d in sorted(base.iterdir()):
-            if (d / "SKILL.md").is_file():
-                skills.append({"id": d.name, "title": SKILL_NAMES.get(d.name, d.name)})
-    return skills
+    skills = {}
+    for base in (Path(cfg["skills_dir"]), BUILTIN_SKILLS):
+        if base.is_dir():
+            for d in sorted(base.iterdir()):
+                if (d / "SKILL.md").is_file():
+                    skills[d.name] = {"id": d.name, "title": SKILL_NAMES.get(d.name, d.name)}
+    return [skills[key] for key in sorted(skills)]
 
 
 def skill_text(cfg, skill_id):
     if not skill_id:
         return ""
-    path = Path(cfg["skills_dir"]) / skill_id / "SKILL.md"
-    if path.parent.parent != Path(cfg["skills_dir"]) or not path.is_file():
-        raise ValueError(f"找不到导演 Skill：{skill_id}")
-    return re.sub(r"^---\n.*?\n---\n", "", path.read_text(encoding="utf-8"), flags=re.S).strip()
+    for base in (BUILTIN_SKILLS, Path(cfg["skills_dir"])):
+        path = base / skill_id / "SKILL.md"
+        if path.parent.parent == base and path.is_file():
+            return re.sub(r"^---\n.*?\n---\n", "", path.read_text(encoding="utf-8"), flags=re.S).strip()
+    raise ValueError(f"找不到导演 Skill：{skill_id}")
 
 
 def pad_square(im, side):
