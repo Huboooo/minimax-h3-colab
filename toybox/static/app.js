@@ -687,25 +687,19 @@ async function loadConfig() {
   checkRewriter();
 }
 
-// The rewriter is optional (Colab can skip its 7 GB download): without it, the switch turns off.
-async function checkRewriter() {
+// Rewriting runs on the API chosen in ⚙ settings. Pictures go straight to the image API, without rewriting.
+function checkRewriter() {
   const rw = state.config.config.rewriter;
-  // pictures are rewritten with Qwen's own spec, which only remote providers run (the local 9B is H3-only)
-  const imageLocal = state.mode === "image" && (rw.provider || "local") === "local";
-  let ok = !imageLocal && rw.provider && rw.provider !== "local";
-  if (!ok && !imageLocal) {
-    let models = [];
-    try { models = await api("api/models"); } catch (e) { return; }
-    ok = models.includes(rw.model);
-  }
+  const isImage = state.mode === "image";
+  const ok = !isImage && ["gemini", "openai"].includes(rw.provider);
   const sw = $("#useRewrite");
   if (!ok) sw.checked = false;
   else if (sw.disabled) sw.checked = true;
   sw.disabled = !ok;
   $("#btnRewrite").disabled = !ok;
-  sw.closest("label").title = ok ? "" : imageLocal ? "图片的改写要用 Gemini 或 OpenAI 端点（本地 9B 是视频专用）；Qwen 直接看得懂你的描述"
-    : "没有安装本地改写模型：可以在设定改用 Gemini 或 OpenAI 端点，或直接用你写的描述生成";
-  const name = { local: "本地小模型", gemini: "Gemini", openai: "OpenAI 端点" }[rw.provider || "local"];
+  sw.closest("label").title = isImage ? "生图会把你的描述直接交给生图 API，不需要改写"
+    : ok ? "" : "请先到 ⚙ 设定选择 Gemini 或 OpenAI 兼容端点";
+  const name = { gemini: "Gemini", openai: "OpenAI 端点" }[rw.provider] || "未设定";
   sw.closest("label").lastChild.textContent = ` ✨ 提示词改写（${name}）`;
 }
 
@@ -748,12 +742,6 @@ function setupRemotePanels(fieldset, config) {
 async function openSettings() {
   const { config: c, lora_nodes } = state.config;
   const rw = c.rewriter;
-  let models = [];
-  try { models = await api("api/models"); } catch (e) { toast(e.message, true); }
-  if (!models.includes(rw.model)) models.unshift(rw.model);
-  $("#cfgModel").innerHTML = models.map(m => `<option ${m === rw.model ? "selected" : ""}>${esc(m)}</option>`).join("");
-  $("#cfgThinking").checked = rw.thinking;
-  $("#cfgMtp").value = rw.mtp;
   $("#cfgMaxLen").value = rw.max_length;
   $("#cfgTemp").value = rw.temperature;
   $("#cfgTopP").value = rw.top_p;
@@ -767,7 +755,7 @@ async function openSettings() {
   $("#cfgAgentStream").checked = c.agent.stream;
   $("#cfgAgentMaxTokens").value = c.agent.max_tokens;
   $("#cfgAgentLmStudio").checked = c.agent.lmstudio_no_thinking;
-  showProvider(rw.provider || "local");
+  showProvider(rw.provider || "gemini");
   $("#cfgUrl").value = c.comfy_url;
   $("#cfgLoras").innerHTML = lora_nodes.map(l => `
     <div class="lora-row"><span class="lname" title="${esc(l.name)}">${esc(l.name)} <span class="hint">×${(+l.strength).toFixed(2)}</span></span>
@@ -813,10 +801,9 @@ async function verifyProvider(panel) {
 
 async function saveSettings() {
   const c = structuredClone(state.config.config);
-  const provider = document.querySelector("[name=provider]:checked")?.value || "local";
+  const provider = document.querySelector("[name=provider]:checked")?.value || "gemini";
   Object.assign(c.rewriter, {
-    provider, model: $("#cfgModel").value, thinking: $("#cfgThinking").checked, mtp: $("#cfgMtp").value,
-    max_length: +$("#cfgMaxLen").value, temperature: +$("#cfgTemp").value, top_p: +$("#cfgTopP").value,
+    provider, max_length: +$("#cfgMaxLen").value, temperature: +$("#cfgTemp").value, top_p: +$("#cfgTopP").value,
     image_side: +$("#cfgSide").value,
     ...remoteProfiles($("#cfgRewriterSettings")),
   });
@@ -836,7 +823,7 @@ async function saveSettings() {
 async function checkComfy() {
   const el = $("#comfyStatus");
   try {
-    await api("api/models");
+    await api("api/comfy_status");
     el.textContent = "ComfyUI 已连接"; el.className = "pill status ok";
   } catch (e) {
     el.textContent = "ComfyUI 未连接"; el.className = "pill status bad";

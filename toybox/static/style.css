@@ -1320,7 +1320,7 @@ fieldset select:focus, fieldset input:focus {
 }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.providers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.providers { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .prov { cursor: pointer; }
 .prov input { display: none; }
 .prov span {

@@ -171,20 +171,8 @@
       <fieldset id="cfgRewriterSettings">
         <legend>✨ 提示词改写</legend>
         <div class="providers" id="cfgProvider">
-          <label class="prov"><input type="radio" name="provider" value="local"><span><b>🧸 本地小模型</b><small>H3 官方 9B 改写模型，在 ComfyUI 里跑，不用密钥</small></span></label>
           <label class="prov"><input type="radio" name="provider" value="gemini"><span><b>💎 Gemini</b><small>Google Gemini API，需要密钥</small></span></label>
           <label class="prov"><input type="radio" name="provider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>OpenAI、OpenRouter、LM Studio、vLLM…</small></span></label>
-        </div>
-
-        <div class="prov-panel" data-panel="local">
-          <label>模型 <select id="cfgModel"></select></label>
-          <div class="grid2">
-            <label>MTP 投机解码
-              <select id="cfgMtp"><option>auto</option><option>off</option><option>2</option><option>3</option><option>4</option></select>
-            </label>
-            <label>最大长度 <input id="cfgMaxLen" type="number" min="512" step="512"></label>
-          </div>
-          <label class="switch"><input id="cfgThinking" type="checkbox"><span></span> 思考模式（较慢、较周全）</label>
         </div>
 
         <div class="prov-panel" data-panel="gemini">
@@ -202,10 +190,11 @@
           <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
         </div>
 
-        <div class="grid3">
+        <div class="grid2">
           <label>温度 <input id="cfgTemp" type="number" min="0.05" max="2" step="0.05"></label>
           <label>top_p <input id="cfgTopP" type="number" min="0.05" max="1" step="0.05"></label>
           <label>参考图边长 <input id="cfgSide" type="number" min="256" max="2048" step="64"></label>
+          <label>最大输出长度（token） <input id="cfgMaxLen" type="number" min="512" step="512"></label>
         </div>
       </fieldset>
       <fieldset id="cfgAgentSettings">

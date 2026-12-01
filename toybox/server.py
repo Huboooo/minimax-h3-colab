@@ -65,17 +65,13 @@ DEFAULT_CONFIG = {
     },
     "skills_dir": r"F:\CUI\ComfyUI\custom_nodes\minimax-h3-seedance-music3-prompt-enhancer-t8\directional_skills",
     "rewriter": {
-        "model": "minimax_h3_rewriter_ref2va_qwen3.5_9b_w4a8.safetensors",
-        "thinking": False,
-        "mtp": "auto",
-        "max_length": 8192,
+        "max_length": 8192,  # output token limit sent to the API
         "temperature": 0.7,
         "top_p": 0.8,
-        "top_k": 20,
         "image_side": 768,
         "video_frames": 8,
-        # local = the quantized H3 rewriter inside ComfyUI; gemini / openai = remote endpoints
-        "provider": "local",
+        # remote endpoints only: gemini = Google API; openai = any OpenAI-compatible server
+        "provider": "gemini",
         "gemini": {"api_key": "", "model": "gemini-3.8-flash"},
         "openai": {"base_url": "", "api_key": "", "model": ""},
     },
@@ -90,8 +86,6 @@ DEFAULT_CONFIG = {
     "intensity_multipliers": {"low": 0.6, "mid": 1.0, "high": 1.3},
     # extension (H3 Motion Context): frames of the source tail pinned into the new clip
     "extend": {"context_length": "22", "audio_context_length": 24, "tail_seconds": 3.0},
-    # Colab: unload the 9B rewriter right after it answers, so it never sits in RAM next to the H3 models
-    "free_after_rewrite": False,
     # 🤖 短片 Agent: the planner that turns refs + one instruction into a segment contract.
     # openai = any OpenAI-compatible server (the local MoE on llama.cpp by default);
     # gemini = Google API, key read from key_file at call time (never copied into config or the browser)
@@ -158,7 +152,6 @@ MENTION_RE = re.compile(r"@(圖片|图片|Image|影片|视频|Video|音訊|音�
 MENTION_KIND = {"圖片": "image", "图片": "image", "image": "image", "影片": "video", "视频": "video",
                 "video": "video", "音訊": "audio", "音频": "audio", "audio": "audio"}
 ASPECTS = {"16:9": (16, 9), "9:16": (9, 16), "1:1": (1, 1), "4:3": (4, 3), "3:4": (3, 4), "21:9": (21, 9)}
-VISION = "<|vision_start|><|image_pad|><|vision_end|>"
 # Display names follow the T8 enhancer's docs/directional-skills.md
 SKILL_NAMES = {
     "wushu_combat": "Jojocodex-武术打斗", "high_density_combat": "土豆-高密度连续攻防",
@@ -206,7 +199,12 @@ def load_config():
         saved = load_json(CONFIG_PATH, {})
         secrets = load_json(SECRETS_PATH, {})
     saved.pop("guide_path", None)  # H3 Studio's single-guide key
+    saved.pop("free_after_rewrite", None)  # the local 9B rewriter is gone: rewriting is API-only
+    for key in ("model", "thinking", "mtp", "top_k"):
+        saved.get("rewriter", {}).pop(key, None)
     cfg = deep_merge(copy.deepcopy(DEFAULT_CONFIG), saved)
+    if cfg["rewriter"].get("provider") not in ("gemini", "openai"):
+        cfg["rewriter"]["provider"] = "gemini"
     for section, provider, name in API_KEYS:
         if name in secrets:
             cfg[section][provider]["api_key"] = secrets[name]
@@ -1010,49 +1008,6 @@ def jpeg_b64(im):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def rewrite_local(cfg, system, parts, job_id):
-    """ComfyUI TextGenerate with the quantized H3 rewriter: raw Qwen3.5 chat text + vision images."""
-    rw = cfg["rewriter"]
-    body = "".join(p if kind == "text" else VISION for kind, p in parts)
-    raw = (f"<|im_start|>system\n{system}<|im_end|>\n"
-           f"<|im_start|>user\n{body.strip()}<|im_end|>\n<|im_start|>assistant\n")
-    raw += "<think>\n" if rw["thinking"] else "<think>\n\n</think>\n\n"
-    inp = Path(cfg["comfy_input_dir"])
-    wf = {"1": {"class_type": "CLIPLoader", "inputs": {"clip_name": rw["model"], "type": "stable_diffusion", "device": "default"}}}
-    batch, names = None, []
-    for n, im in enumerate(p for kind, p in parts if kind == "image"):
-        name = f"h3fe_rw_{job_id}_{n}.jpg"
-        im.save(inp / name, quality=92)
-        names.append(name)
-        wf[f"i{n}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
-        if batch is None:
-            batch = [f"i{n}", 0]
-        else:
-            wf[f"b{n}"] = {"class_type": "ImageBatch", "inputs": {"image1": batch, "image2": [f"i{n}", 0]}}
-            batch = [f"b{n}", 0]
-    gen = {"clip": ["1", 0], "prompt": raw, "max_length": int(rw["max_length"]),
-           "sampling_mode": "on", "sampling_mode.temperature": float(rw["temperature"]),
-           "sampling_mode.top_k": int(rw["top_k"]), "sampling_mode.top_p": float(rw["top_p"]),
-           "sampling_mode.min_p": 0.0, "sampling_mode.repetition_penalty": 1.0,
-           "sampling_mode.seed": random.randint(0, 2**31 - 1), "sampling_mode.presence_penalty": 0.0,
-           "thinking": bool(rw["thinking"]), "use_default_template": True, "mtp": rw["mtp"]}
-    if batch:
-        gen["image"] = batch
-    wf["2"] = {"class_type": "TextGenerate", "inputs": gen}
-    wf["3"] = {"class_type": "PreviewAny", "inputs": {"source": ["2", 0]}}
-    try:
-        entry = wait_prompt(cfg, queue_prompt(cfg, wf))
-    finally:
-        for name in names:
-            (inp / name).unlink(missing_ok=True)
-    if cfg.get("free_after_rewrite"):
-        try:
-            comfy(cfg, "/free", {"unload_models": True, "free_memory": True})
-        except Exception:
-            pass
-    return "".join(entry["outputs"].get("3", {}).get("text", [])).strip()
-
-
 def http_json(url, payload=None, headers=None, timeout=600, retries=2, *, reader=json.load):
     """JSON request; transient server errors (500/502/503, common on free Gemini/Gemma tiers) are retried."""
     data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -1225,14 +1180,14 @@ def rewrite(cfg, req):
     duration = float(req["seconds"])
     system, parts = rewrite_message(cfg, tagged, chosen, task, duration, req.get("skill"), src)
     rw = cfg["rewriter"]
-    provider = rw.get("provider", "local")
+    provider = rw.get("provider", "gemini")
     t0 = time.time()
     if provider == "gemini":
         text = rewrite_gemini(rw["gemini"], rw, system, parts)
     elif provider == "openai":
         text = rewrite_openai(rw["openai"], rw, system, parts)
     else:
-        text = rewrite_local(cfg, system, parts, uuid.uuid4().hex[:8])
+        raise ValueError("提示词改写只支持 Gemini 或 OpenAI 兼容端点，请到 ⚙ 设置选择")
     text = re.sub(r"^```\w*\n|\n```$", "", text.strip())
     if task != "Ref2VA":
         text = normalize_base(text, task, duration)
@@ -1826,7 +1781,7 @@ def join_worker(cfg, job):
 # The T8 pattern for small models: ONE compact structured call writes the whole short as a contract,
 # everything mechanical (durations, reference labels, line budget, chaining) is checked and derived locally,
 # and only a failed check goes back to the model, once, with the exact problems listed.
-# Each segment then runs through the ordinary 🧸 参考 path (9B rewriter → Ref2VA) and is chained onto the
+# Each segment then runs through the ordinary 🧸 参考 path (API rewriter → Ref2VA) and is chained onto the
 # previous one with H3 Motion Context, so the last segment's full video is the whole short.
 
 AGENT_PATH = DATA / "agent_runs.json"
@@ -2036,7 +1991,7 @@ def agent_plan(cfg, run, revise=None, *, on_event=None):
 
 def segment_prompt(plan, k):
     """A 🧸 参考 prompt for segment k: bible facts the segment needs, then what happens, all in plain Chinese
-    with @图片N tags. The 9B rewriter turns it into the official Ref2VA prompt."""
+    with @图片N tags. The API rewriter turns it into the official Ref2VA prompt."""
     seg, bible = plan["segments"][k], plan.get("bible") or {}
     refs = seg.get("refs") or []
     lines = [x for x in (bible.get("style"), bible.get("location")) if x]
@@ -2400,10 +2355,9 @@ class Handler(BaseHTTPRequestHandler):
                 stats = load_json(STATS_PATH, DEFAULT_STATS)
                 return self.send_json({"config": public_config(cfg), "skills": load_skills(cfg), "aspects": list(ASPECTS), "image_sizes": list(IMAGE_SIZES),
                                        "lora_nodes": loras, "rewrite_seconds": stats["rewrite"]})
-            if url.path == "/api/models":
-                info = comfy(cfg, "/object_info/CLIPLoader")
-                names = info["CLIPLoader"]["input"]["required"]["clip_name"][0]
-                return self.send_json([n for n in names if "qwen3.5" in n.lower() or "rewriter" in n.lower()])
+            if url.path == "/api/comfy_status":
+                comfy(cfg, "/system_stats", timeout=5)
+                return self.send_json({"ok": True})
             if url.path == "/api/view":
                 q = urllib.parse.urlencode(dict(urllib.parse.parse_qsl(url.query)))
                 with urllib.request.urlopen(cfg["comfy_url"].rstrip("/") + "/view?" + q) as r:
