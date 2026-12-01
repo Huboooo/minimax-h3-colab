@@ -209,27 +209,27 @@
         </div>
       </fieldset>
       <fieldset id="cfgAgentSettings">
-        <legend>🤖 短片 Agent・整片規劃</legend>
+        <legend>🤖 短片 Agent・整片规划</legend>
         <details>
-          <summary>🧠 本地 MoE（OpenAI 相容端點）</summary>
+          <summary>🧠 本地 MoE（OpenAI 兼容端点）</summary>
           <div class="prov-panel on" data-panel="openai">
-            <label>端點網址 <input data-base-url type="text" placeholder="輸入 OpenAI 相容端點網址"></label>
-            <label>API 金鑰（本機伺服器可留空）<span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-            <label>規劃模型 <input data-model type="text" list="agentOaModels" placeholder="輸入模型 ID 或從驗證清單選擇"></label>
+            <label>端点地址 <input data-base-url type="text" placeholder="输入 OpenAI 兼容端点地址"></label>
+            <label>API 密钥（本地服务器可留空）<span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
+            <label>规划模型 <input data-model type="text" list="agentOaModels" placeholder="输入模型 ID 或从验证列表选择"></label>
             <datalist id="agentOaModels"></datalist>
-            <label>規劃輸出上限（token） <input id="cfgAgentMaxTokens" type="number" min="1" step="1" required></label>
-            <label class="switch"><input id="cfgAgentLmStudio" type="checkbox"><span></span> LM Studio 原生 API（關閉思考）</label>
-            <label class="switch"><input id="cfgAgentStream" type="checkbox"><span></span> 規劃使用 SSE</label>
-            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 驗證</button><span class="vres" aria-live="polite"></span></div>
+            <label>规划输出上限（token） <input id="cfgAgentMaxTokens" type="number" min="1" step="1" required></label>
+            <label class="switch"><input id="cfgAgentLmStudio" type="checkbox"><span></span> LM Studio 原生 API（关闭思考）</label>
+            <label class="switch"><input id="cfgAgentStream" type="checkbox"><span></span> 规划使用 SSE</label>
+            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
           </div>
         </details>
         <details>
           <summary>💎 Gemini</summary>
           <div class="prov-panel on" data-panel="gemini">
-            <label>API 金鑰 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-            <label>規劃模型 <input data-model type="text" list="agentGemModels"></label>
+            <label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
+            <label>规划模型 <input data-model type="text" list="agentGemModels"></label>
             <datalist id="agentGemModels"></datalist>
-            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 驗證</button><span class="vres" aria-live="polite"></span></div>
+            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
           </div>
         </details>
       </fieldset>

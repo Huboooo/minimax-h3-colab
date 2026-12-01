@@ -257,7 +257,7 @@ def save_config(new):
         if "max_tokens" in new.get("agent", {}):
             value = new["agent"]["max_tokens"]
             if type(value) is not int or value <= 0:
-                raise ValueError("規劃輸出上限須為正整數")
+                raise ValueError("规划输出上限须为正整数")
         secrets = {}
         for section, provider, name in API_KEYS:
             group = new.setdefault(section, {})
@@ -614,7 +614,7 @@ def last_frame(path, *, min_duration=None):
         stream = c.streams.video[0]
         duration = probe_video(path)[0]
         if min_duration is not None and duration < min_duration:
-            raise ValueError("影片長度不足")
+            raise ValueError("视频长度不足")
         c.seek(int(max(0.0, duration - 1.5) / stream.time_base), stream=stream, backward=True)
         for f in c.decode(stream):
             frame = f
@@ -1107,7 +1107,7 @@ def openai_url(base):
 
 def sse_data(response, on_event):
     if response.headers.get_content_type() != "text/event-stream":
-        raise RuntimeError("端點未回傳 SSE。請確認端點支援串流，或在設定關閉本地 MoE 串流。")
+        raise RuntimeError("端点未返回 SSE。请确认端点支持流式传输，或在设置关闭本地 MoE 流式传输。")
     data_lines = []
     for raw_line in response:
         line = raw_line.decode("utf-8").rstrip("\r\n")
@@ -1135,7 +1135,7 @@ def read_chat_stream(response, on_event):
         if event.get("error"):
             error = event["error"]
             detail = error.get("message", str(error)) if isinstance(error, dict) else str(error)
-            raise RuntimeError("端點串流錯誤：" + str(detail)[:300])
+            raise RuntimeError("端点流式传输错误：" + str(detail)[:300])
         for choice in event.get("choices") or []:
             if choice.get("index", 0) == 0:
                 finish_reason = choice.get("finish_reason") or finish_reason
@@ -1144,7 +1144,7 @@ def read_chat_stream(response, on_event):
                 content = delta.get("content")
                 if isinstance(content, str):
                     chunks.append(content)
-    raise RuntimeError("端點串流在收到 [DONE] 前中斷。")
+    raise RuntimeError("端点流式传输在收到 [DONE] 前中断。")
 
 
 def rewrite_openai(oa, rw, system, parts, max_tokens=None, *, stream=False, on_event=None, diagnostics=None):
@@ -1181,24 +1181,24 @@ def read_lmstudio_stream(response, on_event):
     for data in sse_data(response, on_event):
         event = json.loads(data)
         if event.get("type") == "error":
-            raise RuntimeError("LM Studio 串流錯誤：" + str(event["error"].get("message", ""))[:300])
+            raise RuntimeError("LM Studio 流式传输错误：" + str(event["error"].get("message", ""))[:300])
         if event.get("type") == "chat.end":
             return event["result"]
-    raise RuntimeError("LM Studio 串流在收到 chat.end 前中斷。")
+    raise RuntimeError("LM Studio 流式传输在收到 chat.end 前中断。")
 
 
 def lmstudio_plan(oa, rw, system, parts, max_tokens, *, stream=False, on_event=None, diagnostics=None):
     # Keep the configured origin (and any reverse-proxy prefix) for the native endpoint.
     base = (oa.get("base_url") or "").strip().rstrip("/")
     if not base:
-        raise ValueError("還沒有填 LM Studio 端點網址")
+        raise ValueError("还没有填 LM Studio 端点地址")
     for suffix in ("/api/v1/chat", "/v1/chat/completions", "/api/v1", "/v1", "/chat/completions"):
         if base.endswith(suffix):
             base = base.removesuffix(suffix)
             break
     model = (oa.get("model") or "").strip()
     if not model:
-        raise ValueError("請填寫 LM Studio 規劃模型 ID")
+        raise ValueError("请填写 LM Studio 规划模型 ID")
     inputs = [{"type": "text", "content": p} if kind == "text" else
               {"type": "image", "data_url": "data:image/jpeg;base64," + jpeg_b64(p)} for kind, p in parts]
     payload = {"model": model, "input": inputs, "system_prompt": system,
@@ -1281,7 +1281,7 @@ def test_model_endpoint(cfg, body, section):
         except Exception:
             pass
     if section == "agent" and not reply:
-        raise RuntimeError("模型沒有回傳正文。請檢查模型的思考設定。")
+        raise RuntimeError("模型没有返回正文。请检查模型的思考设置。")
     return {"ok": True, "reply": reply[:80], "ms": int((time.time() - t0) * 1000), "models": models}
 
 
@@ -1784,7 +1784,7 @@ def _refresh_jobs(cfg):
             elif job["id"] in running:
                 job["status"] = "running"
             elif job.get("agent_attempt") and job["id"] not in queued:
-                job.update(status="error", error="ComfyUI 找不到這個工作。可從短片紀錄繼續。")
+                job.update(status="error", error="ComfyUI 找不到这个工作。可从短片记录继续。")
         with lock:
             stored = {j["id"]: j for j in load_json(JOBS_PATH, [])}
             stored.update({j["id"]: j for j in pending})
@@ -1875,7 +1875,7 @@ def agent_runs_status():
         for run in runs:
             active = run["id"] in AGENT_ACTIVE
             if run["status"] in AGENT_WORKING and not active:
-                run.update(status="interrupted", error="Toybox 上次執行已中斷。")
+                run.update(status="interrupted", error="Toybox 上次执行已中断。")
             run["can_resume"] = not active and run["status"] != "done" and bool(run.get("plan"))
             progress = AGENT_PLAN_PROGRESS.get(run["id"])
             if run["status"] == "planning" and progress:
@@ -1916,7 +1916,7 @@ def agent_chat(cfg, system, parts, *, on_event=None, diagnostics=None):
 
 def parse_contract(text):
     if not text:
-        return None, "模型沒有回傳規劃正文"
+        return None, "模型没有返回规划正文"
     m = re.search(r"\{.*\}", text, flags=re.S)
     if not m:
         return None, "正文缺少完整的 JSON 物件"
@@ -1926,17 +1926,17 @@ def parse_contract(text):
         try:  # the most common small-model slip: a trailing comma before } or ]
             return json.loads(re.sub(r",\s*([}\]])", r"\1", m.group(0))), None
         except json.JSONDecodeError:
-            return None, f"JSON 第 {first.lineno} 行第 {first.colno} 欄無法解析（{first.msg}）"
+            return None, f"JSON 第 {first.lineno} 行第 {first.colno} 列无法解析（{first.msg}）"
 
 
 def plan_response_error(error, diagnostics, text):
     if diagnostics.get("finish_reason") == "length":
         limit = diagnostics["max_tokens"]
         if not text and diagnostics.get("reasoning"):
-            return f"模型思考用完 {limit:,} 個 token，未回傳規劃正文。請關閉思考或提高規劃輸出上限。"
-        return f"規劃達到 {limit:,} 個 token 的輸出上限。{error}。請提高規劃輸出上限。"
+            return f"模型思考用完 {limit:,} 个 token，未返回规划正文。请关闭思考或提高规划输出上限。"
+        return f"规划达到 {limit:,} 个 token 的输出上限。{error}。请提高规划输出上限。"
     if not text and diagnostics.get("reasoning"):
-        return "模型只回傳思考內容。請關閉思考後重新規劃。"
+        return "模型只返回思考内容。请关闭思考后重新规划。"
     return error
 
 
@@ -2133,7 +2133,7 @@ def recover_agent_job(cfg, job):
                 if (job["status"] == "done" and job.get("video") and not job.get("extend")
                         and not local_comfy_video(job["video"])):
                     return job  # A desktop ComfyUI can still serve a completed file after clearing history.
-                job.update(status="error", error="這個 ComfyUI 工作已無法接回。")
+                job.update(status="error", error="这个 ComfyUI 工作已无法接回。")
                 save_job(job)
                 return None
             job.update(video=video, status="joining" if job.get("extend") else "done", join_error=None)
@@ -2209,7 +2209,7 @@ def agent_worker(cfg, run_id, revise=None, *, resume=False):
         if resume:
             while start < len(segs) and segs[start]["status"] == "done" and agent_segment_asset(segs[start]):
                 start += 1
-            agent_log(run_id, f"沿用已存規劃，從第 {start + 1} 段繼續" if start < len(segs) else "沿用已完成段落")
+            agent_log(run_id, f"沿用已存规划，从第 {start + 1} 段继续" if start < len(segs) else "沿用已完成段落")
         prev_asset = segs[start - 1].get("asset") if start else None
         for k in range(start, len(plan["segments"])):
             if run_id in AGENT_CANCEL:
@@ -2286,14 +2286,14 @@ def agent_worker(cfg, run_id, revise=None, *, resume=False):
 def agent_runs_get(run_id):
     run = next((r for r in agent_runs() if r["id"] == run_id), None)
     if run is None:
-        raise ValueError("找不到這支短片")
+        raise ValueError("找不到这支短片")
     return run
 
 
 def launch_agent(cfg, run_id, status, **kwargs):
     with AGENT_LOCK:
         if run_id in AGENT_ACTIVE:
-            raise ValueError("這支短片還在做，請等它結束")
+            raise ValueError("这支短片还在做，请等它结束")
         run = agent_update(run_id, status=status, error=None)
         AGENT_ACTIVE.add(run_id)
         try:

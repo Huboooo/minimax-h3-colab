@@ -626,8 +626,8 @@ function runCard(r) {
     planning = `<span>已等待 ${Math.max(0, Math.floor(now - progress.started_at))} 秒</span>`;
     if (progress.stream) {
       planning += progress.first_event_at
-        ? `<span>首筆資料 ${Math.max(0, progress.first_event_at - progress.started_at).toFixed(1)} 秒</span><span>上次收資料 ${Math.max(0, Math.floor(now - progress.last_event_at))} 秒前</span>`
-        : "<span>等待首筆 SSE 資料</span>";
+        ? `<span>首条数据 ${Math.max(0, progress.first_event_at - progress.started_at).toFixed(1)} 秒</span><span>上次收数据 ${Math.max(0, Math.floor(now - progress.last_event_at))} 秒前</span>`
+        : "<span>等待首条 SSE 数据</span>";
     }
   }
   const segs = (plan.segments || []).map((s, i) => {
@@ -995,7 +995,7 @@ function bind() {
     if (act === "resume") {
       e.target.disabled = true;
       api("api/agent/resume", { id: run })
-        .then(() => { toast("正在從已存進度繼續"); loadRuns(); })
+        .then(() => { toast("正在从已存进度继续"); loadRuns(); })
         .catch(err => { e.target.disabled = false; toast(err.message, true); });
       return;
     }
