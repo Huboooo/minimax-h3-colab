@@ -6,7 +6,7 @@ description: 用一張人物照＋一句中文需求，自動在使用者已開�
 # H3 數字人：一張照片＋一句話 → 會說話的影片
 
 ## 使用者要先做的事（AI 做不到，請提醒）
-1. 從 <https://github.com/dseditor/minimax-h3-colab> 開啟 `H3_Basic_ComfyUI.ipynb`（或 `H3_Digital_Human.ipynb`），執行階段選 **L4**。
+1. 從 <https://github.com/Huboooo/minimax-h3-colab> 開啟 `H3_Basic_ComfyUI.ipynb`（或 `H3_Digital_Human.ipynb`），執行階段選 **L4**。
 2. 依序執行 **①、②、③-b、④**，把 ③-b 印出來的 `https://….trycloudflare.com` 網址交給你。
    （③ 的 Colab 內建代理只有使用者本人的瀏覽器打得開，AI 用不了，一定要用 ③-b。）
 3. 給你：**人物照的檔案路徑**、**一句中文需求**（說什麼、什麼語氣、幾秒；沒給秒數就用 10 秒）。
@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File "<skill>/scripts/h3_colab.ps1" -Url <�
 不像照片時，先回頭對照片檢查提示詞的人物描述，不要急著換 seed 重抽。
 
 ## 檔案
-- `assets/workflow_api.json`：ComfyUI API 格式工作流（PRISM 融合 int8 模型、6 步、全原生節點），腳本只會改提示詞、圖片、秒數、解析度、seed 五個值。
+- `assets/workflow_api.json`：ComfyUI API 格式工作流（TriPRISM TurboFusion int8 模型、Euler 8 步、位移 12／3、全原生節點），腳本只會改提示詞、圖片、秒數、解析度、seed 五個值。
 - `references/`：放 MiniMax 官方提示詞指南（不隨本 repo 散布，來源與版本見 `references/H3_NOTICE.md`）。
 - `scripts/h3_colab.ps1`：Windows PowerShell 5.1／7 都能跑，上傳和下載用 Windows 內建的 `curl.exe`。
 - `scripts/h3_colab.py`：同功能的 Python 版（只用標準函式庫）。

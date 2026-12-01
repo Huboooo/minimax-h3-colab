@@ -44,9 +44,9 @@ cells = [
 
 **交給桌面版 AI 生成**：跑 ①②③-b④，把 ③-b 的網址交給裝了 `h3-colab-digital-human` skill 的 AI（skill 在 repo 的 `skills/`）。
 
-模型：`Minimax-h3_Singularity_x_10Eros-Max_PRISM`（int8，加速已融合，6 步）＋官方 Qwen3-VL 文字編碼器與 VAE。授權依照各來源模型。
+模型：`Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，LightX2V 8 步加速已融合；Euler 8 步、影像位移 12、聲音位移 3）＋官方 Qwen3-VL 文字編碼器與 VAE。授權依照各來源模型。
 
-最新版：<https://github.com/dseditor/minimax-h3-colab>"""),
+最新版：<https://github.com/Huboooo/minimax-h3-colab>"""),
     code("#@title ① 檢查環境＋安裝 ComfyUI（GPU 或驅動不符就停下，不會安裝）\nFIX_SRC = " + repr(fix_src) + """
 import torch, shutil, subprocess, sys, os
 from pathlib import Path
@@ -168,7 +168,7 @@ if USE_DRIVE_CACHE:
     drive.mount('/content/drive')
     CACHE = Path('/content/drive/MyDrive/H3_models'); CACHE.mkdir(parents=True, exist_ok=True)
 files = [
-    ('OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM', 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors', 'diffusion_models'),
+    ('OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors', 'diffusion_models'),
     ('Comfy-Org/MiniMax-H3', 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'text_encoders'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_video_vae_int8_convrot.safetensors', 'vae'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_audio_vae_fp32.safetensors', 'vae'),
@@ -288,9 +288,9 @@ HEAD_BASIC = md("""# MiniMax H3｜ComfyUI 基礎版（Colab）
 
 **Hugging Face 權杖（建議）**：左側欄「🔑 密鑰」新增 `HF_TOKEN`（請用**唯讀**權杖），並開啟「筆記本存取權」。
 
-模型：`Minimax-h3_Singularity_x_10Eros-Max_PRISM`（int8，加速已融合，6 步）＋官方 Qwen3-VL 文字編碼器與 VAE。授權依照各來源模型。
+模型：`Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，LightX2V 8 步加速已融合；Euler 8 步、影像位移 12、聲音位移 3）＋官方 Qwen3-VL 文字編碼器與 VAE。授權依照各來源模型。
 
-最新版：<https://github.com/dseditor/minimax-h3-colab>""")
+最新版：<https://github.com/Huboooo/minimax-h3-colab>""")
 
 C2_BASIC = without(cells[2],
     '＋把 H3 數字人工作流放進清單\nUI_WORKFLOW = ' + repr(ui_wf),
@@ -337,9 +337,9 @@ TOYBOX = [
 
 **Hugging Face 權杖（建議）**：左側欄「🔑 密鑰」新增 `HF_TOKEN`（請用**唯讀**權杖），並開啟「筆記本存取權」。
 
-模型：`Minimax-h3_Singularity_x_10Eros-Max_PRISM`（int8）＋官方 Qwen3-VL 文字編碼器與 VAE；LoRA、語意橋、潛空間放大器與改寫模型鏡像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁）。授權依照各來源模型。
+模型：`Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，LightX2V 8 步加速已融合，所以不再另掛加速 LoRA）＋官方 Qwen3-VL 文字編碼器與 VAE；其他 LoRA、語意橋、潛空間放大器與改寫模型鏡像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁）。授權依照各來源模型。
 
-最新版：<https://github.com/dseditor/minimax-h3-colab>"""),
+最新版：<https://github.com/Huboooo/minimax-h3-colab>"""),
     code("""#@title ① 檢查環境＋安裝 ComfyUI、節點與 H3 Toybox（GPU 或驅動不符就停下，不會安裝）
 import torch, shutil, subprocess, sys, os
 from pathlib import Path
@@ -386,7 +386,7 @@ for name, url in NODES.items():
 # 導演 Skill 只是文字檔：放在 custom_nodes 外面，不載入它的節點
 clone('https://github.com/T8mars/comfyui-minimax-h3-prompt-enhancer-T8', '/content/t8-enhancer')
 # H3 Toybox 本體
-clone('https://github.com/dseditor/minimax-h3-colab.git', '/content/minimax-h3-colab')
+clone('https://github.com/Huboooo/minimax-h3-colab.git', '/content/minimax-h3-colab')
 APP = Path('/content/minimax-h3-colab/toybox')
 print('ffmpeg:', shutil.which('ffmpeg') or '沒有（延伸影片會失敗）')
 out = subprocess.run([sys.executable, '-c', 'import torch;print(torch.__version__, torch.version.cuda, torch.cuda.is_available())'],
@@ -412,14 +412,14 @@ if USE_DRIVE_CACHE:
     CACHE = Path('/content/drive/MyDrive/H3_models'); CACHE.mkdir(parents=True, exist_ok=True)
 ASSETS = 'dseditor/minimax-h3-studio-assets'
 files = [  # (repo, 檔案, 放到 models/ 底下的哪裡)
-    ('OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM', 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors', 'diffusion_models'),
+    ('OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors', 'diffusion_models'),
     ('Comfy-Org/MiniMax-H3', 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'text_encoders'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_video_vae_int8_convrot.safetensors', 'vae'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_audio_vae_fp32.safetensors', 'vae'),
     # pika flex Ref2VA（2026-11-04 取代 dmad）：影片與 32×32 TTS 共用這一顆
     ('Comfy-Org/MiniMax-H3', 'loras/pika_h3_flex_ref2va_v1_bf16.safetensors', 'loras'),
 ] + [(ASSETS, f, str(Path(f).parent)) for f in [
-    'loras/minimax_h3_turbo_v4_step600_ema_DasiwaREF2VAHybridV1_0_curveproj1025_compat_v001.safetensors',
+    # 不下載 turbo_v4 加速 LoRA：TriPRISM TurboFusion 已融合 LightX2V 8 步加速，再掛會重複加速
     'loras/MysticXXX_MMH3-V2.safetensors',
     'loras/H3_Combat_V2.safetensors',
     'loras/Motion_Repair.safetensors',
@@ -518,7 +518,7 @@ cfg.update({
     'free_after_rewrite': True,   # Colab 記憶體比較小：改寫完就把 9B 模型卸載
 })
 cfg.pop('guides', None)
-# 🖼 圖片分頁：Colab 用 P-H3-Image（掛在 PRISM 上）；有沒有裝，看檔案是不是真的在
+# 🖼 圖片分頁：Colab 用 P-H3-Image（掛在 TriPRISM TurboFusion 上）；有沒有裝，看檔案是不是真的在
 PH3 = ('loras/p-h3-image_lora_bf16.safetensors', 'text_encoders/p-h3-image_text_encoder_int8_convrot.safetensors',
        'vae/p-h3-image_vae_int8_convrot.safetensors')
 # 🤖 短片 Agent：Colab 上沒有本地大模型，預設改走 Gemini（金鑰在網頁 ⚙ 設定填）

@@ -43,7 +43,7 @@
  "1": {
   "class_type": "UNETLoader",
   "inputs": {
-   "unet_name": "Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors",
+   "unet_name": "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors",
    "weight_dtype": "default"
   },
   "_meta": {
@@ -122,13 +122,13 @@
   "class_type": "KSampler",
   "inputs": {
    "seed": 1108164926251196,
-   "steps": 6,
+   "steps": 8,
    "cfg": 1,
-   "sampler_name": "res_multistep",
+   "sampler_name": "euler",
    "scheduler": "simple",
    "denoise": 1,
    "model": [
-    "59",
+    "62",
     0
    ],
    "positive": [
@@ -263,6 +263,20 @@
   },
   "_meta": {
    "title": "ImageScaleToTotalPixels"
+  }
+ },
+ "62": {
+  "class_type": "MiniMaxH3SigmaShift",
+  "inputs": {
+   "shift_video": 12,
+   "shift_audio": 3,
+   "model": [
+    "59",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "MiniMax H3 Sigma Shift"
   }
  }
 }

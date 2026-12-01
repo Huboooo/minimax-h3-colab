@@ -1,8 +1,8 @@
 {
   "id": "3d566500-43d0-4923-99a5-78fb710a8074",
   "revision": 0,
-  "last_node_id": 61,
-  "last_link_id": 72,
+  "last_node_id": 62,
+  "last_link_id": 73,
   "nodes": [
     {
       "id": 55,
@@ -209,11 +209,11 @@
         }
       },
       "widgets_values": [
-        "Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors",
+        "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors",
         "default"
       ],
       "widgets_values_named": {
-        "unet_name": "Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors",
+        "unet_name": "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors",
         "weight_dtype": "default"
       }
     },
@@ -437,7 +437,7 @@
         {
           "name": "model",
           "type": "MODEL",
-          "link": 67
+          "link": 73
         },
         {
           "name": "positive",
@@ -478,18 +478,18 @@
       "widgets_values": [
         1108164926251196,
         "randomize",
-        6,
+        8,
         1,
-        "res_multistep",
+        "euler",
         "simple",
         1
       ],
       "widgets_values_named": {
         "seed": 1108164926251196,
         "control_after_generate": "randomize",
-        "steps": 6,
+        "steps": 8,
         "cfg": 1,
-        "sampler_name": "res_multistep",
+        "sampler_name": "euler",
         "scheduler": "simple",
         "denoise": 1
       }
@@ -958,6 +958,50 @@
         "megapixels": 0.4,
         "resolution_steps": 32
       }
+    },
+    {
+      "id": 62,
+      "type": "MiniMaxH3SigmaShift",
+      "pos": [
+        390,
+        940
+      ],
+      "size": [
+        270,
+        82
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 67
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            73
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.40.0",
+        "Node name for S&R": "MiniMaxH3SigmaShift"
+      },
+      "widgets_values": [
+        12,
+        3
+      ],
+      "widgets_values_named": {
+        "shift_video": 12,
+        "shift_audio": 3
+      }
     }
   ],
   "links": [
@@ -1045,7 +1089,7 @@
       67,
       59,
       0,
-      54,
+      62,
       0,
       "MODEL"
     ],
@@ -1144,6 +1188,14 @@
       7,
       11,
       "INT"
+    ],
+    [
+      73,
+      62,
+      0,
+      54,
+      0,
+      "MODEL"
     ]
   ],
   "groups": [],

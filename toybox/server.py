@@ -83,7 +83,7 @@ DEFAULT_CONFIG = {
     # LoRA node ids in WF.json. "drama" LoRAs always apply; "action" LoRAs apply only
     # when motion intensity is on, with strength = template strength * multiplier.
     "loras": {
-        "drama": ["53", "400", "404"],
+        "drama": ["53", "400"],  # no turbo LoRA: TriPRISM TurboFusion has LightX2V 8-step fused in
         "action": ["342", "344", "343"],
     },
     "intensity_multipliers": {"low": 0.6, "mid": 1.0, "high": 1.3},
@@ -108,7 +108,7 @@ DEFAULT_CONFIG = {
         # qwen = Qwen-Image 2.1 (desktop); ph3 = P-H3-Image, a LoRA on the H3 model (Colab: +10 GB instead of +20 GB)
         "engine": "qwen",
         "ph3": {
-            "unet": "Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors",
+            "unet": "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors",
             "lora": "p-h3-image_lora_bf16.safetensors",
             "clip": "p-h3-image_text_encoder_int8_convrot.safetensors",
             "vae": "p-h3-image_vae_int8_convrot.safetensors",
