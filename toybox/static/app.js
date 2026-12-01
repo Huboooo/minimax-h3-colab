@@ -8,9 +8,8 @@ const MENTION_KIND = { "圖片": "image", "图片": "image", image: "image", "�
 const PLACEHOLDER = {
   ref: "描述你想要的视频，输入 @ 选择参考素材。\n例：@图片1 的少女在月夜花田举起大镰刀，转身轻声说：“今晚的月色，很适合收割。”\n要接续一支视频：把它加进参考、切成“延伸”，再写接下来发生什么。",
   frames: "描述从首帧走到尾帧之间发生什么（只放一张也可以）。\n例：她放下手里的书，起身走到窗边拉开窗帘，阳光洒进整个房间。",
-  text: "用文字描述整支视频：画面、动作、对白、声音。\n例：深夜的便利商店，店员一边打哈欠一边补货，门铃突然响起，一只淋湿的橘猫走了进来。",
+  text: "用文字描述整支视频：画面、动作、对白、声音。\n例：深夜的便利店，店员一边打哈欠一边补货，门铃突然响起，一只淋湿的橘猫走了进来。",
   agent: "一句话说你想要的短片，参考图会自动分配到每一段。\n例：@图片1 的少女在月下花田遇见一只迷路的小狐狸，最后抱着它一起回家。\n做好之后，可以在下面用一句话修改（例：第二段改成下雨），只会重做受影响的段落。",
-  projects: "写一句想法、粘贴一份大纲，按“🎬 开一部新作品”；或点击下方卡片继续做已有的作品。\n例：外送员小雨在暴雨夜送餐到顶楼豪宅，开门的是三年前不告而别的前男友阿凯……",
   dh: "写这个人要说的话和语气（照片就是 @图片1，不写也会自动带上）。\n例：@图片1 的女生对着镜头微笑，轻快地说：“欢迎来到我的频道，今天带你逛夜市！”\n照片的比例就是视频的比例；用的是原数字人笔记本的单次 8 步流程。",
   image: "描述你想要的画面；有参考图就用 @ 标记它们。\n例：@图片1 的女孩穿着 @图片2 的外套，站在雨夜的霓虹街口，回头看镜头。\n画好之后按“🎬 变成视频”，这张图就会直接当首帧动起来。",
 };
@@ -21,34 +20,41 @@ const REF_HINT = {
   image: "最多 9 张参考图，用 <b>@</b> 标记；不标记就照顺序全部使用",
   agent: "角色、场景的参考图（照顺序叫 图片1、图片2…），规划模型会决定每一段用哪几张",
 };
-// tray-using modes that only take pictures
-const PICTURE_TRAY = new Set(["image", "agent"]);
-// modes whose tray takes pictures only (🗣 数字人 is a video mode, but its tray holds just the photo)
-const IMAGE_ONLY_TRAY = new Set([...PICTURE_TRAY, "dh"]);
+// top tabs other than 🎬 视频 (the video tab remembers its own mode in state.videoMode)
+const OTHER_TOPS = new Set(["image", "agent"]);
+// modes whose reference tray takes pictures only (🗣 数字人 is a video mode, but its tray holds just the photo)
+const PICTURES_ONLY = new Set(["image", "agent", "dh"]);
+const usesTray = mode => mode === "ref" || PICTURES_ONLY.has(mode);
+const SEGMENTS = [["#aspectSeg", "aspect"], ["#resSeg", "resolution"], ["#intensitySeg", "intensity"], ["#imgSizeSeg", "imageSize"]];
 
 const state = {
   library: [], folders: [], folder: null, tray: [], libKind: "all", mode: "ref", first: null, last: null,
   aspect: "auto", resolution: "720P", intensity: "off", imageSize: "2K", top: "video", videoMode: "ref",
-  config: null, rewriteSig: null, busy: false, jobs: [], seenStatus: {}, videoTab: {},
+  config: null, rewriteSig: null, busy: false, jobs: [], seenStatus: {}, videoTab: {}, cheer: new Set(),
 };
+const timers = {};
 
 // ------------------------------------------------------------ api
 async function api(path, body, raw) {
   const opt = body === undefined ? {} : raw ? { method: "POST", body, headers: raw } :
     { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
   const r = await fetch(path, opt);
-  const data = await r.json();
+  let data;
+  try { data = await r.json(); } catch { throw new Error(`服务器没有返回数据（${r.status} ${r.statusText}）`); }
   if (!r.ok || data.error) throw new Error(data.error || r.statusText);
   return data;
 }
+
+// run an async action and show its error as a toast
+const safe = fn => (...args) => Promise.resolve().then(() => fn(...args)).catch(e => toast(e.message, true));
 
 function toast(msg, isError) {
   const t = $("#toast");
   t.textContent = msg;
   t.className = "toast" + (isError ? " error" : "");
   t.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), isError ? 7000 : 2800);
+  clearTimeout(timers.toast);
+  timers.toast = setTimeout(() => (t.hidden = true), isError ? 7000 : 2800);
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -77,7 +83,7 @@ async function loadLibrary() {
 function cardActions(a) {
   const inTray = state.tray.some(t => t.id === a.id);
   const btns = [];
-  if (state.mode === "ref" || (IMAGE_ONLY_TRAY.has(state.mode) && a.kind === "image"))
+  if (usesTray(state.mode) && (state.mode === "ref" || a.kind === "image"))
     btns.push(`<button class="pill small yellow" data-act="add">${inTray ? "已加入 ✓" : "＋参考"}</button>`);
   if (state.mode === "frames" && a.kind === "image") {
     btns.push(`<button class="pill small mint" data-act="first">设为首帧</button>`);
@@ -110,7 +116,7 @@ function renderLibrary() {
         <button class="pill small" data-fact="rename">改名</button><button class="pill small" data-fact="delete">删除</button></div></div>`;
   });
   const cards = items.map(a => {
-    const inTray = (state.mode === "ref" || IMAGE_ONLY_TRAY.has(state.mode)) && state.tray.some(t => t.id === a.id);
+    const inTray = usesTray(state.mode) && state.tray.some(t => t.id === a.id);
     const slot = state.mode === "frames" ? (a.id === state.first ? "首帧" : a.id === state.last ? "尾帧" : "") : "";
     const extra = a.kind === "video" ? ` · ${a.duration}s${a.has_audio ? " · 有声" : ""}` : "";
     return `<div class="card ${inTray || slot ? "in-tray" : ""}" data-id="${a.id}" draggable="true">
@@ -149,7 +155,10 @@ async function uploadFiles(files) {
   toast("上传完成 ✨");
 }
 
-// ------------------------------------------------------------ tray + labels (ref mode)
+// ------------------------------------------------------------ tray + labels
+const mentionKind = word => MENTION_KIND[word.toLowerCase()] || MENTION_KIND[word];
+const validLabels = () => new Set(trayLabels().filter(t => t.label).map(t => t.label));
+
 function trayLabels() {
   const counters = { image: 0, video: 0, audio: 0 };
   return state.tray.map(t => {
@@ -186,7 +195,7 @@ function renderTray() {
 function addToTray(id) {
   if (state.tray.some(t => t.id === id)) return;
   const kind = assetById(id).kind;
-  if (IMAGE_ONLY_TRAY.has(state.mode) && kind !== "image") return toast("这里只能用图片当参考", true);
+  if (PICTURES_ONLY.has(state.mode) && kind !== "image") return toast("这里只能用图片当参考", true);
   const limits = { image: 9, video: 3, audio: 3 };
   if (state.tray.filter(t => assetById(t.id).kind === kind && !t.extend).length >= limits[kind])
     return toast(`${KIND_LABEL[kind]}最多 ${limits[kind]} 个`, true);
@@ -204,8 +213,7 @@ function relabel(mutate, removedName) {
   const map = Object.fromEntries(before.filter(t => t.label).map(t => [t.label, after[t.id] || null]));
   const ta = $("#prompt");
   ta.value = ta.value.replace(MENTION_RE, (m, k, n) => {
-    const kind = MENTION_KIND[k.toLowerCase()] || MENTION_KIND[k];
-    const key = KIND_LABEL[kind] + n;
+    const key = KIND_LABEL[mentionKind(k)] + n;
     if (!(key in map)) return m;
     return map[key] ? "@" + map[key] : `“${removedName(key)}”`;
   });
@@ -247,56 +255,32 @@ function setTop(top) {
   for (const b of $("#topTabs").children) b.classList.toggle("active", b.dataset.top === top);
   setMode(top === "video" ? state.videoMode : top);
   if (top === "agent") loadRuns();
-  if (top === "projects") loadProjectGrid();
 }
 
-// ---------------------------------------------------------------- 📁 项目 (CreativeBox: DramaBox lives at ../project/)
-const IN_CREATIVEBOX = location.pathname.startsWith("/create/");
-const projectUrl = hash => "../project/" + (hash ? "#" + hash : "");
-
-async function loadProjectGrid() {
-  let works = [];
-  try { works = await (await fetch("../project/api/home")).json(); } catch (e) { return toast("读不到项目列表：" + e.message, true); }
-  const R = { script: "剧本", video: "视频剧", radio: "广播剧", avg: "AVG" };
-  const media = (id, rel) => `../project/media/${encodeURIComponent(id)}/${rel.split("/").map(encodeURIComponent).join("/")}`;
-  $("#projGrid").innerHTML = works.map(w => `<div class="proj-card" data-proj="${esc(w.id)}">
-      <div class="pc-cover">${w.cover ? `<img src="${media(w.id, w.cover)}" alt="">` : "🎬"}</div>
-      <div class="pc-body"><b>${esc(w.title)}</b><span class="hint">${w.episodes || "?"} 集 · ${new Date(w.updated * 1000).toLocaleDateString()}</span>
-        <div class="pc-tags">${w.routes.map(r => `<span>${R[r] || r}</span>`).join("")}</div></div></div>`).join("")
-    + `<div class="proj-card new" data-proj-new="1">＋ 开一部新作品</div>`;
-}
-
-function newProjectFromIdea() {
-  // the idea (and the @ references in the tray) travel to the project home, where the interpretation layer runs
-  const idea = $("#prompt").value.trim();
-  const ids = state.tray.filter(t => assetById(t.id)?.kind !== undefined).map(t => t.id);
-  location.href = projectUrl("new=" + encodeURIComponent(idea) + (ids.length ? "&ids=" + ids.join(",") : ""));
-}
+const generateLabel = () => state.mode === "image" ? "🖼 生成图片" : "🎬 生成视频";
 
 function setMode(mode) {
   state.mode = mode;
-  const isProjects = mode === "projects";
-  if (!PICTURE_TRAY.has(mode) && !isProjects) state.videoMode = mode;
+  if (!OTHER_TOPS.has(mode)) state.videoMode = mode;
   const isImage = mode === "image", isAgent = mode === "agent";
-  const group = isImage ? "image" : isAgent ? "agent" : isProjects ? "projects" : "video";
-  $("#projPane").hidden = !isProjects;
-  $("#projRow").hidden = !isProjects;
-  document.querySelector(".options").hidden = isProjects;
+  const group = isImage ? "image" : isAgent ? "agent" : "video";
   for (const b of $("#modeTabs").children) b.classList.toggle("active", b.dataset.mode === mode);
   $("#modeTabs").hidden = group !== "video";
   for (const el of document.querySelectorAll(".opt[data-only]")) el.hidden = !el.dataset.only.split(" ").includes(group);
   for (const el of document.querySelectorAll(".opt[data-hide]")) if (el.dataset.hide.split(" ").includes(mode)) el.hidden = true;
-  $("#refArea").hidden = !(mode === "ref" || IMAGE_ONLY_TRAY.has(mode));
+  $("#refArea").hidden = !usesTray(mode);
   $("#refHint").innerHTML = REF_HINT[mode in REF_HINT ? mode : "ref"];
   const secs = $("#seconds");  // 🗣 数字人 clips are 5–15 s
   secs.min = mode === "dh" ? 5 : 3;
   if (+secs.value < +secs.min) { secs.value = secs.min; $("#secondsVal").textContent = secs.value; }
-  $("#rewriteRow").hidden = isAgent || isProjects;
+  $("#rewriteRow").hidden = isAgent;
+  // pictures go straight to the image API: no rewrite switch, no preview, no rewritten prompt
+  $("#rewriteSwitch").hidden = $("#btnRewrite").hidden = isImage;
   $("#agentRow").hidden = !isAgent;
   $("#agentPanel").hidden = !isAgent;
-  $("#rewriteBox").hidden = isAgent || !$("#rewriteText").value;
+  $("#rewriteBox").hidden = isAgent || isImage || !$("#rewriteText").value;
   $("#framesArea").hidden = mode !== "frames";
-  if (!state.busy) $("#btnGenerate").textContent = isImage ? "🖼 生成图片" : "🎬 生成视频";
+  if (!state.busy) $("#btnGenerate").textContent = generateLabel();
   if (state.config) checkRewriter();
   $("#prompt").placeholder = PLACEHOLDER[mode];
   $("#extendNote").hidden = !(mode === "ref" && state.tray.some(t => t.extend));
@@ -308,12 +292,12 @@ function setMode(mode) {
 // ------------------------------------------------------------ editor: highlight + @ menu
 function renderHighlight() {
   const ta = $("#prompt");
-  const valid = new Set(trayLabels().filter(t => t.label).map(t => t.label));
+  const valid = validLabels();
   let html = "";
   let last = 0;
-  if (state.mode === "ref" || IMAGE_ONLY_TRAY.has(state.mode)) {
+  if (usesTray(state.mode)) {
     for (const m of ta.value.matchAll(MENTION_RE)) {
-      const kind = MENTION_KIND[m[1].toLowerCase()] || MENTION_KIND[m[1]];
+      const kind = mentionKind(m[1]);
       const ok = valid.has(KIND_LABEL[kind] + m[2]);
       html += esc(ta.value.slice(last, m.index)) + `<mark class="${ok ? "m-" + kind : "m-bad"}">${esc(m[0])}</mark>`;
       last = m.index + m[0].length;
@@ -342,7 +326,7 @@ function caretCoords(ta) {
 const menu = { open: false, items: [], index: 0, start: 0 };
 
 function updateMentionMenu() {
-  if (state.mode !== "ref" && !IMAGE_ONLY_TRAY.has(state.mode)) return closeMenu();
+  if (!usesTray(state.mode)) return closeMenu();
   const ta = $("#prompt");
   const upto = ta.value.slice(0, ta.selectionStart);
   const m = upto.match(/@([^\s@]{0,12})$/);
@@ -380,14 +364,15 @@ function insertMention(label, replaceFrom) {
 // ------------------------------------------------------------ rewrite + generate
 function requestBody() {
   return {
-    mode: state.mode, prompt: $("#prompt").value, tray: ["ref", "image", "dh"].includes(state.mode) ? state.tray : [],
+    mode: state.mode, prompt: $("#prompt").value, tray: usesTray(state.mode) ? state.tray : [],
     image_size: state.imageSize,
     first_id: state.mode === "frames" ? state.first : null, last_id: state.mode === "frames" ? state.last : null,
     seconds: +$("#seconds").value, aspect: state.aspect, resolution: state.resolution, intensity: state.intensity,
     skill: $("#skill").value, seed: $("#seed").value === "" ? null : +$("#seed").value, fast: $("#fastMode").checked,
   };
 }
-const signature = () => { const b = requestBody(); return JSON.stringify([b.mode, b.prompt, b.tray, b.first_id, b.last_id, b.mode === "image" ? 0 : b.seconds, b.skill]); };
+// what the rewritten prompt depends on: when it changes, generating rewrites again
+const signature = () => { const b = requestBody(); return JSON.stringify([b.mode, b.prompt, b.tray, b.first_id, b.last_id, b.seconds, b.skill]); };
 
 function markStale() {
   if ($("#rewriteBox").hidden) return;
@@ -398,28 +383,26 @@ function setBusy(busy, label) {
   state.busy = busy;
   $("#btnGenerate").disabled = busy;
   $("#btnRewrite").disabled = busy || $("#useRewrite").disabled;
-  $("#btnGenerate").textContent = busy ? label : state.mode === "image" ? "🖼 生成图片" : "🎬 生成视频";
+  $("#btnGenerate").textContent = busy ? label : generateLabel();
 }
 
 function validate() {
   const body = requestBody();
-  if (!body.prompt.trim()) throw new Error("请先写一段描述喔");
+  if (!body.prompt.trim()) throw new Error("请先写一段描述");
   if (body.mode === "frames" && !body.first_id && !body.last_id) throw new Error("首尾帧模式至少要放一张首帧或尾帧");
   if (body.mode === "dh" && !body.tray.some(t => assetById(t.id)?.kind === "image"))
     throw new Error("数字人模式需要一张人物照：在素材库按“＋参考”加入");
-  if (body.mode === "ref" || body.mode === "image" || body.mode === "dh") {
-    const valid = new Set(trayLabels().filter(t => t.label).map(t => t.label));
-    for (const m of body.prompt.matchAll(MENTION_RE)) {
-      const kind = MENTION_KIND[m[1].toLowerCase()] || MENTION_KIND[m[1]];
-      if (!valid.has(KIND_LABEL[kind] + m[2])) throw new Error(`${m[0]} 没有对应的参考素材`);
-    }
+  if (usesTray(body.mode)) {
+    const valid = validLabels();
+    for (const m of body.prompt.matchAll(MENTION_RE))
+      if (!valid.has(KIND_LABEL[mentionKind(m[1])] + m[2])) throw new Error(`${m[0]} 没有对应的参考素材`);
   }
   return body;
 }
 
 function rewriteTimer(on) {
   const box = $("#rewriteProgress");
-  clearInterval(rewriteTimer.t);
+  clearInterval(timers.rewrite);
   if (!on) { box.hidden = true; return; }
   const expect = Math.max(8, state.config?.rewrite_seconds || 25);
   const t0 = Date.now();
@@ -431,7 +414,7 @@ function rewriteTimer(on) {
     $("span", box).textContent = `✨ 改写中… ${fmtEta(Math.max(0, expect - el))}`;
   };
   tick();
-  rewriteTimer.t = setInterval(tick, 500);
+  timers.rewrite = setInterval(tick, 500);
 }
 
 async function doRewrite() {
@@ -484,12 +467,12 @@ const INTENSITY = { off: "文戏", low: "动作·低", mid: "动作·中", high:
 
 function viewUrl(v) { return `api/view?filename=${encodeURIComponent(v.filename)}&subfolder=${encodeURIComponent(v.subfolder || "")}&type=${v.type || "output"}`; }
 
+const cheerImg = j => state.cheer.has(j.id) ? `<img class="cheer" src="static/img/cheer.png" alt="">` : "";
+
 function jobMedia(j) {
-  if (j.mode === "image" && j.status === "done" && (j.image_file || j.image)) {
-    const cheer = state.cheer?.has(j.id) ? `<img class="cheer" src="static/img/cheer.png" alt="">` : "";
-    // image-API pictures are saved under outputs/; older ones were made by ComfyUI
-    const src = j.image_file ? `outputs/${encodeURIComponent(j.image_file)}` : viewUrl(j.image);
-    return `<div class="media">${cheer}<a href="${src}" target="_blank"><img class="result" src="${src}" alt=""></a></div>`;
+  if (j.mode === "image" && j.status === "done" && j.image_file) {  // pictures from the image API live in outputs/
+    const src = `outputs/${encodeURIComponent(j.image_file)}`;
+    return `<div class="media">${cheerImg(j)}<a href="${src}" target="_blank"><img class="result" src="${src}" alt=""></a></div>`;
   }
   if (j.status === "done" && (j.video || j.full_video)) {
     const tabs = [];
@@ -497,8 +480,7 @@ function jobMedia(j) {
     if (j.video) tabs.push(["part", j.full_video ? "只看新片段" : "视频", viewUrl(j.video)]);
     const pick = state.videoTab[j.id] || tabs[0][0];
     const cur = tabs.find(t => t[0] === pick) || tabs[0];
-    const cheer = state.cheer?.has(j.id) ? `<img class="cheer" src="static/img/cheer.png" alt="">` : "";
-    return `<div class="media">${cheer}<video controls preload="metadata" src="${cur[2]}"></video></div>` +
+    return `<div class="media">${cheerImg(j)}<video controls preload="metadata" src="${cur[2]}"></video></div>` +
       (tabs.length > 1 ? `<div class="vtabs">${tabs.map(t => `<button data-tab="${t[0]}" class="${t[0] === cur[0] ? "active" : ""}">${t[1]}</button>`).join("")}</div>` : "");
   }
   if (j.status === "error") {
@@ -514,8 +496,7 @@ function jobMedia(j) {
 
 async function loadJobs() {
   let jobs = [];
-  try { jobs = await api("api/jobs"); } catch (e) { return schedulePoll(true); }
-  state.cheer = state.cheer || new Set();
+  try { jobs = await api("api/jobs"); } catch { return schedulePoll(true); }
   for (const j of jobs) {
     const prev = state.seenStatus[j.id];
     if (prev && prev !== "done" && j.status === "done") {
@@ -544,7 +525,7 @@ function renderJobs() {
       <div class="jprompt" title="${esc(j.prompt)}">${esc(j.prompt)}</div>
       ${j.error ? `<div class="error">${esc(j.error)}</div>` : ""}${j.join_error ? `<div class="error">${esc(j.join_error)}</div>` : ""}
       <div class="jactions">
-        <button class="pill small" data-act="reuse">加载设定</button>
+        <button class="pill small" data-act="reuse">加载参数</button>
         <button class="pill small" data-act="copy">复制提示词</button>
         ${j.status === "done" && j.mode === "image" ? `<button class="pill small blue" data-act="tovideo" title="把这张图当首帧，直接生成视频">🎬 变成视频</button>` : ""}
         ${j.status === "done" ? `<button class="pill small mint" data-act="tolib">＋加入素材库</button>` : ""}
@@ -569,8 +550,8 @@ function renderJobs() {
 }
 
 function schedulePoll(active) {
-  clearTimeout(schedulePoll.timer);
-  schedulePoll.timer = setTimeout(loadJobs, active ? 2000 : 20000);
+  clearTimeout(timers.jobs);
+  timers.jobs = setTimeout(loadJobs, active ? 2000 : 20000);
 }
 
 function reuseJob(job) {
@@ -589,28 +570,34 @@ function reuseJob(job) {
   $("#seed").value = job.seed ?? "";
   syncSegs();
   renderTray(); renderSlots(); renderLibrary();
-  $("#rewriteText").value = job.final_prompt;
-  $("#rewriteBox").hidden = false;
-  state.rewriteSig = signature();
+  if (job.mode !== "image") {  // pictures have no rewritten prompt
+    $("#rewriteText").value = job.final_prompt;
+    $("#rewriteBox").hidden = false;
+    state.rewriteSig = signature();
+  }
   markStale();
-  toast("已加载这次的设定（含最终提示词）");
+  toast("已加载这次的参数");
+}
+
+async function addJobToLibrary(job) {
+  const item = await api("api/library/from_job", { id: job.id, folder: state.folder });
+  if (!assetById(item.id)) state.library.unshift(item);
+  renderLibrary();
+  return item;
 }
 
 // 🖼 → 🎬: the picture becomes the first frame of an I2VA clip. The rewriter sees the picture, so the
 // picture's own description is enough to start from; the current video settings (seconds, intensity) apply.
+// setTop("video") turns the rewrite switch back on, so the clip never goes out as raw Chinese text.
 async function imageToVideo(job) {
   toast("把这张图放进素材库，当首帧…");
-  const item = await api("api/library/from_job", { id: job.id, folder: state.folder });
-  if (!assetById(item.id)) state.library.unshift(item);
+  const item = await addJobToLibrary(job);
   state.videoMode = "frames";
   setTop("video");
   state.first = item.id; state.last = null; state.aspect = "auto";
   syncSegs(); renderSlots();
   $("#prompt").value = "让这张图自然地动起来，延续画面里的情境：" + job.prompt.replace(MENTION_RE, "").trim();
   renderHighlight();
-  // the rewrite switch is off in the picture tab (local provider); wait until it is restored for video,
-  // otherwise this clip goes out with the raw Chinese description and H3 reads it aloud / burns subtitles
-  await checkRewriter();
   await doGenerate();
 }
 
@@ -625,7 +612,7 @@ async function startAgent() {
   // the planner sees 图片1..N in tray order, so "@图片2" in the instruction already means the right picture
   await api("api/agent/start", {
     instruction: prompt, images, total: +$("#agentSeconds").value, aspect: state.aspect,
-    resolution: state.resolution, intensity: state.intensity, planner: $("#agentPlanner").value,
+    resolution: state.resolution, intensity: state.intensity, planner: state.config.config.agent.provider,
   });
   toast("开始规划短片 🤖");
   loadRuns();
@@ -658,7 +645,7 @@ function runCard(r) {
     <h3>${esc(plan.title || r.instruction.slice(0, 30))}</h3>
     ${plan.logline ? `<div class="logline">${esc(plan.logline)}</div>` : ""}
     <div class="rmeta"><span>${RUN_STATUS[r.status] || r.status}</span><span>${r.total} 秒</span><span>${r.aspect} ${r.resolution}</span>
-      <span>${r.planner === "gemini" ? "💎 Gemini" : "🧠 本地 MoE"}</span>
+      <span>${r.planner === "gemini" ? "💎 Gemini" : "🔌 OpenAI 兼容接口"}</span>
       ${planning}
       ${meta && r.status !== "planning" ? `<span>规划 ${meta.seconds} 秒・${meta.rounds} 轮</span>` : ""}</div>
     ${r.error ? `<div class="error">${esc(r.error)}</div>` : ""}
@@ -671,12 +658,12 @@ function runCard(r) {
 }
 
 async function loadRuns() {
-  clearTimeout(loadRuns.t);
+  clearTimeout(timers.runs);
   if (state.top !== "agent") return;
   let runs;
   try { runs = await api("api/agent/runs"); }
   catch {
-    loadRuns.t = setTimeout(loadRuns, 3000);
+    timers.runs = setTimeout(loadRuns, 3000);
     return;
   }
   const panel = $("#agentPanel");
@@ -687,7 +674,7 @@ async function loadRuns() {
   const playing = [...panel.querySelectorAll("video")].some(v => !v.paused);
   if (panel.dataset.html !== html && !typing && !playing) { panel.innerHTML = html; panel.dataset.html = html; }
   const active = runs.some(r => ["queued", "planning", "generating"].includes(r.status));
-  loadRuns.t = setTimeout(loadRuns, active ? 3000 : 15000);
+  timers.runs = setTimeout(loadRuns, active ? 3000 : 15000);
 }
 
 // ------------------------------------------------------------ settings
@@ -697,7 +684,7 @@ async function loadConfig() {
     state.config.skills.map(s => `<option value="${s.id}">${esc(s.title)}</option>`).join("");
   $("#aspectSeg").innerHTML = `<button data-v="auto" title="首尾帧跟着首帧、延伸跟着原片；生图跟着第一张参考图">自动</button>` +
     state.config.aspects.map(a => `<button data-v="${a}">${a}</button>`).join("");
-  $("#imgSizeSeg").innerHTML = (state.config.image_sizes || []).map(v => `<button data-v="${v}">${v}</button>`).join("");
+  $("#imgSizeSeg").innerHTML = state.config.image_sizes.map(v => `<button data-v="${v}">${v}</button>`).join("");
   syncSegs();
   checkRewriter();
 }
@@ -705,86 +692,84 @@ async function loadConfig() {
 // Rewriting runs on the API chosen in ⚙ settings. Pictures go straight to the image API, without rewriting.
 function checkRewriter() {
   const rw = state.config.config.rewriter;
-  const isImage = state.mode === "image";
-  const ok = !isImage && ["gemini", "openai"].includes(rw.provider);
+  const ok = state.mode !== "image" && ["gemini", "openai"].includes(rw.provider);
   const sw = $("#useRewrite");
   if (!ok) sw.checked = false;
   else if (sw.disabled) sw.checked = true;
   sw.disabled = !ok;
   $("#btnRewrite").disabled = !ok;
-  sw.closest("label").title = isImage ? "生图会把你的描述直接交给生图 API，不需要改写"
-    : ok ? "" : "请先到 ⚙ 设定选择 Gemini 或 OpenAI 兼容端点";
-  const name = { gemini: "Gemini", openai: "OpenAI 端点" }[rw.provider] || "未设定";
+  sw.closest("label").title = ok ? "" : "请先到 ⚙ 设置选择 Gemini 或 OpenAI 兼容端点";
+  const name = { gemini: "Gemini", openai: "OpenAI 端点" }[rw.provider] || "未设置";
   sw.closest("label").lastChild.textContent = ` ✨ 提示词改写（${name}）`;
 }
 
 function syncSegs() {
-  for (const [id, key] of [["#aspectSeg", "aspect"], ["#resSeg", "resolution"], ["#intensitySeg", "intensity"], ["#imgSizeSeg", "imageSize"]])
+  for (const [id, key] of SEGMENTS)
     for (const b of $(id).children) b.classList.toggle("active", b.dataset.v === state[key]);
 }
 
-const GEMINI_DEFAULTS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"];
-// suggestions for the 🖼 picture API (the 🔍 验证 button adds whatever the account really lists)
-const IMAGE_DEFAULTS = {
-  gemini: ["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image", "gemini-3-pro-image"],
-  openai: ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst"],
+// model suggestions per settings section (🔍 验证 adds whatever the account really lists)
+const CHAT_MODELS = { gemini: ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"], openai: [] };
+const MODEL_SUGGESTIONS = {
+  rewriter: CHAT_MODELS,
+  agent: CHAT_MODELS,
+  image: { gemini: ["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image", "gemini-3-pro-image"],
+           openai: ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst"] },
 };
+const settingsSection = name => $(`#settings fieldset[data-section=${name}]`);
 
-function modelDefaults(fieldset, provider) {
-  if (fieldset.id === "cfgImageSettings") return IMAGE_DEFAULTS[provider];
-  return provider === "gemini" ? GEMINI_DEFAULTS : [];
+// One template for every Gemini / OpenAI panel: (address,) key, model with suggestions, then 🔍 验证 last,
+// after any section-specific fields the HTML already holds.
+function buildProviderPanels() {
+  for (const panel of document.querySelectorAll("#settings .prov-panel")) {
+    const fieldset = panel.closest("fieldset"), provider = panel.dataset.panel;
+    const list = `models-${fieldset.dataset.section}-${provider}`;
+    panel.insertAdjacentHTML("afterbegin",
+      (provider === "openai" ? `<label>接口地址 <input data-base-url type="text" placeholder="例：https://api.openai.com/v1"></label>` : "") +
+      `<label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
+       <label>${fieldset.dataset.modelLabel}（可从列表选，也可以自己输入）<input data-model type="text" list="${list}"></label>
+       <datalist id="${list}"></datalist>`);
+    panel.insertAdjacentHTML("beforeend",
+      `<div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>`);
+  }
 }
 
 function setDatalist(list, names) {
   list.innerHTML = [...new Set(names)].map(n => `<option value="${esc(n)}">`).join("");
 }
 
-// the radio group (name) and panels inside one settings fieldset
-function showProvider(p, fieldsetId = "#cfgRewriterSettings", name = "provider") {
-  for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === p;
-  for (const el of $(fieldsetId).querySelectorAll(".prov-panel")) el.classList.toggle("on", el.dataset.panel === p);
+function showProvider(fieldset, provider) {
+  for (const r of fieldset.querySelectorAll(".providers input")) r.checked = r.value === provider;
+  for (const el of fieldset.querySelectorAll(".prov-panel")) el.classList.toggle("on", el.dataset.panel === provider);
 }
 
-function keyPlaceholder(el, has) {
-  el.value = "";
-  el.dataset.clear = "";
-  el.placeholder = has ? "已保存（留空＝继续使用）" : "粘贴 API 密钥";
-}
+const chosenProvider = fieldset => fieldset.querySelector(".providers input:checked")?.value || "gemini";
 
-function setupRemotePanels(fieldset, config) {
+function fillProviderPanels(fieldset, conf) {
   for (const provider of ["gemini", "openai"]) {
     const panel = $(`[data-panel="${provider}"]`, fieldset);
-    const profile = config[provider];
-    keyPlaceholder($("[data-api-key]", panel), profile.has_key);
-    $("[data-model]", panel).value = profile.model || "";
+    const key = $("[data-api-key]", panel);
+    key.value = ""; key.dataset.clear = "";
+    key.placeholder = conf[provider].has_key ? "已保存（留空＝继续使用）" : "粘贴 API 密钥";
+    $("[data-model]", panel).value = conf[provider].model || "";
     const url = $("[data-base-url]", panel);
-    if (url) url.value = profile.base_url || "";
-    setDatalist($("datalist", panel), modelDefaults(fieldset, provider));
+    if (url) url.value = conf[provider].base_url || "";
+    setDatalist($("datalist", panel), MODEL_SUGGESTIONS[fieldset.dataset.section][provider]);
     $(".vres", panel).textContent = "";
     $(".vres", panel).className = "vres";
   }
+  showProvider(fieldset, conf.provider || "gemini");
 }
 
-async function openSettings() {
+function openSettings() {
   const { config: c, lora_nodes } = state.config;
-  const rw = c.rewriter;
-  $("#cfgMaxLen").value = rw.max_length;
-  $("#cfgTemp").value = rw.temperature;
-  $("#cfgTopP").value = rw.top_p;
-  $("#cfgSide").value = rw.image_side;
-  setupRemotePanels($("#cfgRewriterSettings"), rw);
-  const agentSettings = $("#cfgAgentSettings");
-  setupRemotePanels(agentSettings, c.agent);
-  for (const details of agentSettings.querySelectorAll("details")) {
-    details.open = $("[data-panel]", details).dataset.panel === $("#agentPlanner").value;
-  }
+  for (const name of ["rewriter", "image", "agent"]) fillProviderPanels(settingsSection(name), c[name]);
+  $("#cfgMaxLen").value = c.rewriter.max_length;
+  $("#cfgTemp").value = c.rewriter.temperature;
+  $("#cfgTopP").value = c.rewriter.top_p;
+  $("#cfgSide").value = c.rewriter.image_side;
   $("#cfgAgentStream").checked = c.agent.stream;
   $("#cfgAgentMaxTokens").value = c.agent.max_tokens;
-  $("#cfgAgentLmStudio").checked = c.agent.lmstudio_no_thinking;
-  showProvider(rw.provider || "gemini");
-  setupRemotePanels($("#cfgImageSettings"), c.image);
-  showProvider(c.image.provider || "gemini", "#cfgImageSettings", "imgProvider");
-  $("#cfgUrl").value = c.comfy_url;
   $("#cfgLoras").innerHTML = lora_nodes.map(l => `
     <div class="lora-row"><span class="lname" title="${esc(l.name)}">${esc(l.name)} <span class="hint">×${(+l.strength).toFixed(2)}</span></span>
       <select data-lora="${l.id}"><option value="drama">文戏（常驻）</option><option value="action" ${c.loras.action.includes(l.id) ? "selected" : ""}>动作</option></select></div>`).join("");
@@ -793,64 +778,50 @@ async function openSettings() {
 
 function providerForm(panel) {
   const key = $("[data-api-key]", panel);
-  const conf = {
-    api_key: key.dataset.clear ? "__CLEAR__" : key.value.trim(),
-    model: $("[data-model]", panel).value.trim(),
-  };
+  const conf = { api_key: key.dataset.clear ? "__CLEAR__" : key.value.trim(), model: $("[data-model]", panel).value.trim() };
   const url = $("[data-base-url]", panel);
   if (url) conf.base_url = url.value.trim();
   return conf;
 }
 
-function remoteProfiles(fieldset) {
+// the provider choice and both profiles of one settings section
+function sectionForm(name) {
+  const fieldset = settingsSection(name);
   return {
+    provider: chosenProvider(fieldset),
     gemini: providerForm($('[data-panel="gemini"]', fieldset)),
     openai: providerForm($('[data-panel="openai"]', fieldset)),
   };
 }
 
 async function verifyProvider(panel) {
-  const provider = panel.dataset.panel;
-  const planner = panel.closest("#cfgAgentSettings") !== null;
-  const fieldset = panel.closest("fieldset");
-  const route = planner ? "api/agent/test" : fieldset.id === "cfgImageSettings" ? "api/image/test" : "api/rewriter/test";
+  const section = panel.closest("fieldset").dataset.section, provider = panel.dataset.panel;
   const out = $(".vres", panel);
   out.className = "vres"; out.textContent = "连接中…";
   try {
-    const r = await api(route, {
-      provider, conf: providerForm(panel), stream: planner && $("#cfgAgentStream").checked,
-      lmstudio_no_thinking: planner && $("#cfgAgentLmStudio").checked,
+    const r = await api("api/test", {
+      section, provider, conf: providerForm(panel), stream: section === "agent" && $("#cfgAgentStream").checked,
     });
     out.className = "vres ok";
-    out.textContent = `✅ 端点活着（${(r.ms / 1000).toFixed(1)} 秒，回复“${r.reply}”）` + (r.models.length ? `，列表抓到 ${r.models.length} 个模型` : "");
-    if (r.models.length) setDatalist($("datalist", panel), modelDefaults(fieldset, provider).concat(r.models));
+    out.textContent = `✅ 端点可用（${(r.ms / 1000).toFixed(1)} 秒，回复“${r.reply}”）` + (r.models.length ? `，列出 ${r.models.length} 个模型` : "");
+    if (r.models.length) setDatalist($("datalist", panel), MODEL_SUGGESTIONS[section][provider].concat(r.models));
   } catch (e) {
     out.className = "vres bad"; out.textContent = "❌ " + e.message;
   }
 }
 
 async function saveSettings() {
-  const c = structuredClone(state.config.config);
-  const provider = document.querySelector("[name=provider]:checked")?.value || "gemini";
-  Object.assign(c.rewriter, {
-    provider, max_length: +$("#cfgMaxLen").value, temperature: +$("#cfgTemp").value, top_p: +$("#cfgTopP").value,
-    image_side: +$("#cfgSide").value,
-    ...remoteProfiles($("#cfgRewriterSettings")),
-  });
-  Object.assign(c.image, remoteProfiles($("#cfgImageSettings")), {
-    provider: document.querySelector("[name=imgProvider]:checked")?.value || "gemini",
-  });
-  Object.assign(c.agent, remoteProfiles($("#cfgAgentSettings")), {
-    stream: $("#cfgAgentStream").checked,
-    max_tokens: $("#cfgAgentMaxTokens").valueAsNumber,
-    lmstudio_no_thinking: $("#cfgAgentLmStudio").checked,
-  });
-  c.comfy_url = $("#cfgUrl").value.trim();
   const sel = [...document.querySelectorAll("[data-lora]")];
-  c.loras = { drama: sel.filter(s => s.value === "drama").map(s => s.dataset.lora), action: sel.filter(s => s.value === "action").map(s => s.dataset.lora) };
-  await api("api/config", c);
+  await api("api/config", {
+    rewriter: { ...sectionForm("rewriter"), max_length: +$("#cfgMaxLen").value, temperature: +$("#cfgTemp").value,
+                top_p: +$("#cfgTopP").value, image_side: +$("#cfgSide").value },
+    image: sectionForm("image"),
+    agent: { ...sectionForm("agent"), stream: $("#cfgAgentStream").checked, max_tokens: $("#cfgAgentMaxTokens").valueAsNumber },
+    loras: { drama: sel.filter(s => s.value === "drama").map(s => s.dataset.lora),
+             action: sel.filter(s => s.value === "action").map(s => s.dataset.lora) },
+  });
   await loadConfig();
-  toast("设定已保存");
+  toast("设置已保存");
 }
 
 async function checkComfy() {
@@ -858,13 +829,13 @@ async function checkComfy() {
   try {
     await api("api/comfy_status");
     el.textContent = "ComfyUI 已连接"; el.className = "pill status ok";
-  } catch (e) {
+  } catch {
     el.textContent = "ComfyUI 未连接"; el.className = "pill status bad";
   }
 }
 
 // ------------------------------------------------------------ wiring
-function bind() {
+function bindLibrary() {
   $("#fileInput").addEventListener("change", e => { uploadFiles([...e.target.files]); e.target.value = ""; });
   const dz = $("#dropZone");
   const isFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
@@ -872,7 +843,7 @@ function bind() {
   for (const ev of ["dragleave", "drop"]) document.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("over"); });
   document.addEventListener("drop", e => isFiles(e) && e.dataTransfer.files.length && uploadFiles([...e.dataTransfer.files]));
 
-  // library folders: drag a card onto a folder (or onto 🧸 全部素材 to take it out)
+  // folders: drag a card onto a folder (or onto 🧸 全部素材 to take it out)
   const lib = $(".library");
   lib.addEventListener("dragstart", e => {
     const card = e.target.closest?.(".card");
@@ -894,44 +865,20 @@ function bind() {
     if (!t || !id) return;
     e.preventDefault();
     t.classList.remove("drop");
-    moveAssets([id], t.dataset.folder || null).catch(err => toast(err.message, true));
+    safe(moveAssets)([id], t.dataset.folder || null);
   });
   $("#crumbs").addEventListener("click", e => { if (e.target.dataset.crumb === "root") { state.folder = null; renderLibrary(); } });
   $("#btnNewFolder").addEventListener("click", () => {
     const name = prompt("文件夹名称（例：第三晚短剧、角色定装）", "新文件夹");
-    if (name !== null) folderAction({ action: "create", name }).catch(err => toast(err.message, true));
+    if (name !== null) safe(folderAction)({ action: "create", name });
   });
-
-  // settings: provider tabs, verify, clear stored keys, fast-mode hint
-  $("#cfgProvider").addEventListener("change", e => showProvider(e.target.value));
-  $("#cfgImgProvider").addEventListener("change", e => showProvider(e.target.value, "#cfgImageSettings", "imgProvider"));
-  $("#settings").addEventListener("click", e => {
-    if (e.target.matches("[data-verify]")) verifyProvider(e.target.closest(".prov-panel"));
-    if (e.target.matches("[data-clear-key]")) {
-      const el = $("[data-api-key]", e.target.closest(".prov-panel"));
-      el.value = ""; el.dataset.clear = "1"; el.placeholder = "保存后会删除已保存的密钥";
-    }
-  });
-  for (const key of $("#settings").querySelectorAll("[data-api-key]")) {
-    key.addEventListener("input", () => (key.dataset.clear = ""));
-  }
-  $("#fastMode").addEventListener("change", e => ($("#fastHint").textContent = e.target.checked ? "8 步" : "12 步"));
-
-  $("#projGrid").addEventListener("click", e => {
-    const c = e.target.closest("[data-proj]");
-    if (c) location.href = projectUrl("p=" + encodeURIComponent(c.dataset.proj));
-    if (e.target.closest("[data-proj-new]")) newProjectFromIdea();
-  });
-  $("#btnNewProject").addEventListener("click", newProjectFromIdea);
-  $("#topTabs").addEventListener("click", e => { const b = e.target.closest("[data-top]"); if (b && !b.disabled) setTop(b.dataset.top); });
-  $("#modeTabs").addEventListener("click", e => { const b = e.target.closest("[data-mode]"); if (b) setMode(b.dataset.mode); });
   $("#libTabs").addEventListener("click", e => {
     if (!e.target.dataset.kind) return;
     state.libKind = e.target.dataset.kind;
     for (const b of $("#libTabs").children) b.classList.toggle("active", b === e.target);
     renderLibrary();
   });
-  $("#libGrid").addEventListener("click", async e => {
+  $("#libGrid").addEventListener("click", safe(async e => {
     const folderEl = e.target.closest(".folder");
     if (folderEl) {
       const fid = folderEl.dataset.folder;
@@ -940,10 +887,10 @@ function bind() {
       if (fact === "open") { state.folder = fid; renderLibrary(); }
       if (fact === "rename") {
         const name = prompt("新的文件夹名称", f.name);
-        if (name) folderAction({ action: "rename", id: fid, name }).catch(err => toast(err.message, true));
+        if (name) await folderAction({ action: "rename", id: fid, name });
       }
       if (fact === "delete" && confirm(`删除文件夹“${f.name}”？里面的素材不会被删，会移回全部素材。`))
-        folderAction({ action: "delete", id: fid }).catch(err => toast(err.message, true));
+        await folderAction({ action: "delete", id: fid });
       return;
     }
     const act = e.target.dataset.act;
@@ -961,7 +908,12 @@ function bind() {
       if (i >= 0) removeFromTray(i);
       await loadLibrary();
     }
-  });
+  }));
+}
+
+function bindEditor() {
+  $("#topTabs").addEventListener("click", e => { const b = e.target.closest("[data-top]"); if (b) setTop(b.dataset.top); });
+  $("#modeTabs").addEventListener("click", e => { const b = e.target.closest("[data-mode]"); if (b) setMode(b.dataset.mode); });
   $("#framesArea").addEventListener("click", e => {
     const slot = e.target.dataset.clear;
     if (slot) { state[slot] = null; renderSlots(); }
@@ -1001,64 +953,84 @@ function bind() {
     if (mi) { e.preventDefault(); insertMention(menu.items[+mi.dataset.i].label, menu.start); }
   });
 
-  for (const [id, key] of [["#aspectSeg", "aspect"], ["#resSeg", "resolution"], ["#intensitySeg", "intensity"], ["#imgSizeSeg", "imageSize"]])
+  for (const [id, key] of SEGMENTS)
     $(id).addEventListener("click", e => { if (e.target.dataset.v) { state[key] = e.target.dataset.v; syncSegs(); } });
   $("#seconds").addEventListener("input", e => { $("#secondsVal").textContent = e.target.value; markStale(); });
   $("#skill").addEventListener("change", markStale);
-  $("#btnRewrite").addEventListener("click", () => doRewrite().catch(e => toast(e.message, true)));
+  $("#fastMode").addEventListener("change", e => ($("#fastHint").textContent = e.target.checked ? "8 步" : "12 步"));
+  $("#btnRewrite").addEventListener("click", safe(doRewrite));
   $("#btnGenerate").addEventListener("click", doGenerate);
-  $("#btnAgent").addEventListener("click", () => startAgent().catch(e => toast(e.message, true)));
+}
+
+function bindAgent() {
+  $("#btnAgent").addEventListener("click", safe(startAgent));
   $("#agentSeconds").addEventListener("input", e => ($("#agentSecondsVal").textContent = e.target.value));
-  $("#agentPanel").addEventListener("click", e => {
+  $("#agentPanel").addEventListener("click", safe(async e => {
     const run = e.target.closest(".run")?.dataset.id;
     const act = e.target.dataset.ract;
     if (!run || !act) return;
     if (act === "resume") {
       e.target.disabled = true;
-      api("api/agent/resume", { id: run })
-        .then(() => { toast("正在从已存进度继续"); loadRuns(); })
-        .catch(err => { e.target.disabled = false; toast(err.message, true); });
-      return;
+      try { await api("api/agent/resume", { id: run }); } catch (err) { e.target.disabled = false; throw err; }
+      toast("正在从已存进度继续");
+      loadRuns();
     }
     if (act === "revise") {
       const input = e.target.closest(".run").querySelector(".revise input");
       if (!input.value.trim()) return toast("写一句想怎么改", true);
-      api("api/agent/revise", { id: run, message: input.value.trim() }).then(() => { input.value = ""; toast("收到，重新规划中…"); loadRuns(); })
-        .catch(err => toast(err.message, true));
+      await api("api/agent/revise", { id: run, message: input.value.trim() });
+      input.value = "";
+      toast("收到，重新规划中…");
+      loadRuns();
     }
-    if (act === "stop") api("api/agent/stop", { id: run }).then(() => toast("会在这一段做完后停下")).catch(err => toast(err.message, true));
-  });
+    if (act === "stop") { await api("api/agent/stop", { id: run }); toast("会在这一段做完后停下"); }
+  }));
+}
 
-  $("#jobList").addEventListener("click", async e => {
+function bindJobs() {
+  $("#jobList").addEventListener("click", safe(async e => {
     const card = e.target.closest(".job");
     const job = state.jobs.find(j => j.id === card?.dataset.id);
     if (!job) return;
     if (e.target.dataset.tab) { state.videoTab[job.id] = e.target.dataset.tab; renderJobs(); return; }
     const act = e.target.dataset.act;
-    try {
-      if (act === "reuse") reuseJob(job);
-      if (act === "copy") { await navigator.clipboard.writeText(job.final_prompt); toast("已复制"); }
-      if (act === "tolib") {
-        toast("加入素材库中…");
-        const item = await api("api/library/from_job", { id: job.id, folder: state.folder });
-        state.library.unshift(item);
-        renderLibrary();
-        toast("已加入素材库，可以拿来延伸或当参考 🧵");
-      }
-      if (act === "tovideo") await imageToVideo(job);
-      if (act === "del") { await api("api/jobs/delete", { id: job.id }); loadJobs(); }
-    } catch (err) { toast(err.message, true); }
-  });
+    if (act === "reuse") reuseJob(job);
+    if (act === "copy") { await navigator.clipboard.writeText(job.final_prompt); toast("已复制"); }
+    if (act === "tolib") {
+      toast("加入素材库中…");
+      await addJobToLibrary(job);
+      toast("已加入素材库，可以拿来延伸或当参考 🧵");
+    }
+    if (act === "tovideo") await imageToVideo(job);
+    if (act === "del") { await api("api/jobs/delete", { id: job.id }); loadJobs(); }
+  }));
+}
 
+function bindSettings() {
+  buildProviderPanels();
+  const dialog = $("#settings");
+  dialog.addEventListener("change", e => {
+    if (e.target.matches(".providers input")) showProvider(e.target.closest("fieldset"), e.target.value);
+  });
+  dialog.addEventListener("click", e => {
+    if (e.target.matches("[data-verify]")) verifyProvider(e.target.closest(".prov-panel"));
+    if (e.target.matches("[data-clear-key]")) {
+      const el = $("[data-api-key]", e.target.closest(".prov-panel"));
+      el.value = ""; el.dataset.clear = "1"; el.placeholder = "保存后会删除已保存的密钥";
+    }
+  });
+  for (const key of dialog.querySelectorAll("[data-api-key]")) key.addEventListener("input", () => (key.dataset.clear = ""));
   $("#openSettings").addEventListener("click", openSettings);
-  $("#saveSettings").addEventListener("click", e => { e.preventDefault(); saveSettings().then(() => $("#settings").close()).catch(err => toast(err.message, true)); });
+  $("#saveSettings").addEventListener("click", e => { e.preventDefault(); safe(async () => { await saveSettings(); dialog.close(); })(); });
 }
 
 (async function init() {
-  bind();
+  bindLibrary();
+  bindEditor();
+  bindAgent();
+  bindJobs();
+  bindSettings();
   setMode("ref");
-  document.querySelector(".proj-tab").hidden = !IN_CREATIVEBOX;
-  if (IN_CREATIVEBOX && location.hash === "#projects") setTop("projects");
   try {
     await loadConfig();
     await loadLibrary();

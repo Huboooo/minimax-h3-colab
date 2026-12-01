@@ -5,19 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>H3 Toybox</title>
 <link rel="icon" type="image/svg+xml" href="static/img/favicon.svg">
-<link rel="icon" type="image/png" href="static/img/logo.svg">
 <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <img class="brand-mascot" src="static/img/logo.svg" alt="H3 Studio">
+    <img class="brand-mascot" src="static/img/logo.svg" alt="H3 Toybox">
     <h1 class="rainbow"><span>H</span><span>3</span> <span>T</span><span>o</span><span>y</span><span>b</span><span>o</span><span>x</span></h1>
     <small>把想像丢进玩具箱，摇一摇就变成视频</small>
   </div>
   <div class="topbar-right">
     <span id="comfyStatus" class="pill status">连接中…</span>
-    <button id="openSettings" class="pill">⚙ 设定</button>
+    <button id="openSettings" class="pill">⚙ 设置</button>
   </div>
 </header>
 
@@ -28,7 +27,7 @@
       <h2><span class="dot pink"></span>素材库</h2>
       <div class="head-btns">
         <button id="btnNewFolder" class="pill small mint" title="建立文件夹，把素材拖进去整理">📁 新文件夹</button>
-        <label class="btn pill small yellow">＋ 上传<input id="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden></label>
+        <label class="pill small yellow">＋ 上传<input id="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden></label>
       </div>
     </div>
     <div id="crumbs" class="crumbs"></div>
@@ -48,14 +47,13 @@
       <button data-top="image" class="top">🖼 图片</button>
       <button data-top="video" class="top active">🎬 视频</button>
       <button data-top="agent" class="top" title="参考图＋一句话，自动规划成一支 60 秒内的短片">🤖 短片 Agent</button>
-      <button data-top="projects" class="top proj-tab" hidden title="剧集项目：视频剧・广播剧・AVG">📁 项目</button>
     </div>
 
     <div class="modes" id="modeTabs">
-      <button data-mode="ref" class="mode pink active"><b>🧸 参考生成</b><small>图片・视频・声音当参考</small></button>
-      <button data-mode="frames" class="mode blue"><b>🎞 首尾帧</b><small>指定第一帧、最后一帧</small></button>
-      <button data-mode="text" class="mode yellow"><b>✏️ 纯文字</b><small>只靠一段描述</small></button>
-      <button data-mode="dh" class="mode pink"><b>🗣 数字人</b><small>一张人物照＋台词，说话视频</small></button>
+      <button data-mode="ref" class="mode active"><b>🧸 参考生成</b><small>图片・视频・声音当参考</small></button>
+      <button data-mode="frames" class="mode"><b>🎞 首尾帧</b><small>指定第一帧、最后一帧</small></button>
+      <button data-mode="text" class="mode"><b>✏️ 纯文字</b><small>只靠一段描述</small></button>
+      <button data-mode="dh" class="mode"><b>🗣 数字人</b><small>一张人物照＋台词，说话视频</small></button>
     </div>
 
     <div id="refArea">
@@ -91,10 +89,6 @@
         <label>短片长度 <b id="agentSecondsVal">30</b> 秒</label>
         <input id="agentSeconds" type="range" min="10" max="60" step="5" value="30">
       </div>
-      <div class="opt" data-only="agent">
-        <label>规划模型</label>
-        <select id="agentPlanner"><option value="openai">🧠 本地 MoE（OpenAI 兼容接口）</option><option value="gemini">💎 Gemini</option></select>
-      </div>
       <div class="opt" data-only="video agent">
         <label>分辨率</label>
         <div class="seg" id="resSeg">
@@ -125,21 +119,14 @@
       </div>
     </div>
 
-    <div id="projPane" hidden>
-      <div class="proj-grid" id="projGrid"></div>
-    </div>
-    <div class="rewrite-row" id="projRow" hidden>
-      <span class="hint">上面写一句想法（或贴大纲）就能开新作品；点击卡片继续做已有的作品</span>
-      <div class="actions"><button id="btnNewProject" class="pill big pink">🎬 开一部新作品</button></div>
-    </div>
     <div class="rewrite-row" id="agentRow" hidden>
-      <span class="hint">一次规划整支短片 → 逐段生成并自动接起来；做好之后可以在下面用一句话修改</span>
+      <span class="hint">一次规划整支短片 → 逐段生成并自动接起来；做好之后可以在下面用一句话修改（规划模型在 ⚙ 设置里选）</span>
       <div class="actions"><button id="btnAgent" class="pill big blue">🤖 开始做短片</button></div>
     </div>
     <div id="agentPanel" class="agent-panel" hidden></div>
 
     <div class="rewrite-row" id="rewriteRow">
-      <label class="switch"><input id="useRewrite" type="checkbox" checked><span></span> ✨ 提示词改写</label>
+      <label class="switch" id="rewriteSwitch"><input id="useRewrite" type="checkbox" checked><span></span> ✨ 提示词改写</label>
       <div class="actions">
         <button id="btnRewrite" class="pill">改写预览</button>
         <button id="btnGenerate" class="pill big blue">🎬 生成视频</button>
@@ -164,33 +151,19 @@
   </section>
 </main>
 
-<!-- 设定 -->
+<!-- 设置：三个区块的 Gemini／OpenAI 面板内容由 app.js 的 buildProviderPanels() 按同一个模板生成 -->
 <dialog id="settings">
   <form method="dialog" class="settings-form">
-    <div class="settings-head"><h2>⚙ 设定</h2><button value="cancel" class="pill small" title="关闭">✕</button></div>
+    <div class="settings-head"><h2>⚙ 设置</h2><button value="cancel" class="pill small" title="关闭">✕</button></div>
     <div class="settings-body">
-      <fieldset id="cfgRewriterSettings">
+      <fieldset data-section="rewriter" data-model-label="改写模型">
         <legend>✨ 提示词改写</legend>
-        <div class="providers" id="cfgProvider">
-          <label class="prov"><input type="radio" name="provider" value="gemini"><span><b>💎 Gemini</b><small>Google Gemini API，需要密钥</small></span></label>
-          <label class="prov"><input type="radio" name="provider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>OpenAI、OpenRouter、LM Studio、vLLM…</small></span></label>
+        <div class="providers">
+          <label class="prov"><input type="radio" name="rewriterProvider" value="gemini"><span><b>💎 Gemini</b><small>Google Gemini API，需要密钥</small></span></label>
+          <label class="prov"><input type="radio" name="rewriterProvider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>OpenAI、OpenRouter、vLLM…</small></span></label>
         </div>
-
-        <div class="prov-panel" data-panel="gemini">
-          <label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-          <label>改写模型（可从列表选，也可以自己输入）<input data-model type="text" list="gemModels"></label>
-          <datalist id="gemModels"></datalist>
-          <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
-        </div>
-
-        <div class="prov-panel" data-panel="openai">
-          <label>接口地址 <input data-base-url type="text" placeholder="例：https://api.openai.com/v1　或　http://127.0.0.1:1234/v1"></label>
-          <label>API 密钥（本地服务器可留空）<span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-          <label>改写模型 <input data-model type="text" list="oaModels" placeholder="输入模型 ID 或从验证列表选择"></label>
-          <datalist id="oaModels"></datalist>
-          <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
-        </div>
-
+        <div class="prov-panel" data-panel="gemini"></div>
+        <div class="prov-panel" data-panel="openai"></div>
         <div class="grid2">
           <label>温度 <input id="cfgTemp" type="number" min="0.05" max="2" step="0.05"></label>
           <label>top_p <input id="cfgTopP" type="number" min="0.05" max="1" step="0.05"></label>
@@ -198,61 +171,31 @@
           <label>最大输出长度（token） <input id="cfgMaxLen" type="number" min="512" step="512"></label>
         </div>
       </fieldset>
-      <fieldset id="cfgImageSettings">
+      <fieldset data-section="image" data-model-label="生图模型">
         <legend>🖼 生图 API</legend>
-        <div class="providers" id="cfgImgProvider">
-          <label class="prov"><input type="radio" name="imgProvider" value="gemini"><span><b>💎 Gemini</b><small>Nano Banana 系列，没单独填密钥时沿用改写的密钥</small></span></label>
-          <label class="prov"><input type="radio" name="imgProvider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>/images/generations 与 /images/edits</small></span></label>
+        <div class="providers">
+          <label class="prov"><input type="radio" name="imageProvider" value="gemini"><span><b>💎 Gemini</b><small>Nano Banana 系列；没单独填密钥时沿用改写的密钥</small></span></label>
+          <label class="prov"><input type="radio" name="imageProvider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>/images/generations 与 /images/edits</small></span></label>
         </div>
-
-        <div class="prov-panel" data-panel="gemini">
-          <label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-          <label>生图模型（可从列表选，也可以自己输入）<input data-model type="text" list="imgGemModels"></label>
-          <datalist id="imgGemModels"></datalist>
-          <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
-        </div>
-
-        <div class="prov-panel" data-panel="openai">
-          <label>接口地址 <input data-base-url type="text" placeholder="例：https://api.openai.com/v1"></label>
-          <label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-          <label>生图模型 <input data-model type="text" list="imgOaModels" placeholder="输入模型 ID 或从验证列表选择"></label>
-          <datalist id="imgOaModels"></datalist>
-          <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
-        </div>
+        <div class="prov-panel" data-panel="gemini"></div>
+        <div class="prov-panel" data-panel="openai"></div>
         <p class="hint">验证只列出模型、确认密钥可用，不会真的生成图片（不扣费）。</p>
       </fieldset>
-      <fieldset id="cfgAgentSettings">
+      <fieldset data-section="agent" data-model-label="规划模型">
         <legend>🤖 短片 Agent・整片规划</legend>
-        <details>
-          <summary>🧠 本地 MoE（OpenAI 兼容端点）</summary>
-          <div class="prov-panel on" data-panel="openai">
-            <label>端点地址 <input data-base-url type="text" placeholder="输入 OpenAI 兼容端点地址"></label>
-            <label>API 密钥（本地服务器可留空）<span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-            <label>规划模型 <input data-model type="text" list="agentOaModels" placeholder="输入模型 ID 或从验证列表选择"></label>
-            <datalist id="agentOaModels"></datalist>
-            <label>规划输出上限（token） <input id="cfgAgentMaxTokens" type="number" min="1" step="1" required></label>
-            <label class="switch"><input id="cfgAgentLmStudio" type="checkbox"><span></span> LM Studio 原生 API（关闭思考）</label>
-            <label class="switch"><input id="cfgAgentStream" type="checkbox"><span></span> 规划使用 SSE</label>
-            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
-          </div>
-        </details>
-        <details>
-          <summary>💎 Gemini</summary>
-          <div class="prov-panel on" data-panel="gemini">
-            <label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-            <label>规划模型 <input data-model type="text" list="agentGemModels"></label>
-            <datalist id="agentGemModels"></datalist>
-            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
-          </div>
-        </details>
+        <div class="providers">
+          <label class="prov"><input type="radio" name="agentProvider" value="gemini"><span><b>💎 Gemini</b><small>没单独填密钥时沿用改写的密钥</small></span></label>
+          <label class="prov"><input type="radio" name="agentProvider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>可开流式传输看规划进度</small></span></label>
+        </div>
+        <div class="prov-panel" data-panel="gemini"></div>
+        <div class="prov-panel" data-panel="openai">
+          <label class="switch"><input id="cfgAgentStream" type="checkbox"><span></span> 规划使用 SSE 流式传输</label>
+        </div>
+        <label>规划输出上限（token） <input id="cfgAgentMaxTokens" type="number" min="1" step="1" required></label>
       </fieldset>
       <fieldset>
         <legend>🎛 LoRA 分组（关闭动作强度时只应用“文戏”）</legend>
         <div id="cfgLoras"></div>
-      </fieldset>
-      <fieldset>
-        <legend>🔗 连接</legend>
-        <label>ComfyUI 网址 <input id="cfgUrl" type="text"></label>
       </fieldset>
     </div>
     <div class="dialog-actions">
