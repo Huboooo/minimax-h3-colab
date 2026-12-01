@@ -4,16 +4,25 @@
 
 啟動：`start_h3toybox.bat`（需要 ComfyUI 已在 8188 執行），開 http://127.0.0.1:8190
 
-## 三種模式
+## 影片模式
 
 | 模式 | H3 任務 | 條件節點 | 改寫用的指南 |
 |---|---|---|---|
 | 🧸 參考生成 | Ref2VA | `MiniMaxH3ReferenceToVideo`（圖 9／影片 3／聲音 3） | `guides/..._ref_en.md` |
 | 🎞 頭尾格 | I2VA／FL2VA／L2VA（看放了幾張） | `MiniMaxH3ImageToVideo` | `guides/..._base_en.md` |
 | ✏️ 純文字 | T2VA | `MiniMaxH3ImageToVideo`（不接圖） | `guides/..._base_en.md` |
+| 🗣 數字人 | Ref2VA（一張人物照） | `MiniMaxH3ReferenceToVideo`，工作流 `DH.json` | `guides/..._ref_en.md` |
 
-- 改寫模型是 Ref2VA 訓練的，base 任務它常回六段式；`normalize_base()` 會把它收回三段式，並重建第一行的對齊句（那一行是固定格式）。
+- base 任務的改寫回覆常是六段式；`normalize_base()` 會把它收回三段式，並重建第一行的對齊句（那一行是固定格式）。
 - 指南來源：<https://huggingface.co/MiniMaxAI/MiniMax-H3/tree/main/docs>
+
+## 🗣 數字人
+
+原 `H3_Digital_Human` 筆記本的流程搬進網頁：素材盤放一張人物照（只用第一張圖片），寫台詞和語氣，選秒數（5～15）、清晰度與 seed。
+
+- 工作流是 `DH.json`：TriPRISM TurboFusion、單一 KSampler（Euler 8 步、cfg 1）、SigmaShift 影像 12／聲音 3、BlockSparseAttention，**不掛 LoRA、不經過 SelfLift**；照片先縮到固定像素量（480P 約 0.4、720P 約 0.9、1080P 約 2.0 百萬像素），所以照片比例就是影片比例。
+- 採樣器與存檔節點用 Toybox 的 id（`397`、`sv`），進度、完成、加入素材庫都和其他影片一樣；數字人的耗時不寫進 SelfLift 的 `stats.json`。
+- 提示詞沒寫 `@圖片1` 時會自動補在最前面；開啟改寫時照 🧸 參考生成的方式改寫（這張照片＋你的描述）。
 
 ## 🧵 延伸影片（參考模式）
 
@@ -40,16 +49,28 @@ SelfLift 採樣器會把 `minimax_keyframes` 縮到低解析度階段，所以�
 - 預估：採樣時用「已跑完的步」的中位數秒數外推；高解析度步還沒開始時，用歷史的高／低步數比換算
 - 每次跑完把各階段時間（依像素×幀數正規化）以移動平均寫進 `stats.json`，越用越準
 
-## 提示詞改寫的三種來源（設定頁）
+## 提示詞改寫（設定頁，只走 API）
 
 | 來源 | 說明 |
 |---|---|
-| 🧸 本地小模型（預設） | H3 官方 9B 改寫模型的 W4A8 量化版，在 ComfyUI 的 `TextGenerate` 裡跑 |
-| 💎 Gemini | 填 API 金鑰；模型預設 `gemini-3.8-flash`，清單另有 `gemini-3.5-flash-lite`，也可以自己輸入；按「驗證」會列出這把金鑰可用的模型 |
+| 💎 Gemini（預設） | 填 API 金鑰；模型預設 `gemini-3.8-flash`，清單另有 `gemini-3.5-flash-lite`，也可以自己輸入；按「驗證」會列出這把金鑰可用的模型 |
 | 🔌 OpenAI 相容端點 | 端點網址、金鑰（本機伺服器可留空）、模型；「驗證」送一個極短的 POST 確認端點活著，順便讀 `/models` |
 
-- 三種來源吃的是同一份訊息（`rewrite_message()`：system＝官方指南，user＝文字與圖片交錯）；base 任務的回覆一律經過 `normalize_base()`。
+- 兩種來源吃的是同一份訊息（`rewrite_message()`：system＝官方指南，user＝文字與圖片交錯）；base 任務的回覆一律經過 `normalize_base()`。
+- 本地 9B 改寫模型已移除；舊 `config.json` 裡的 `provider: local` 讀入時自動改成 Gemini。
 - 金鑰保存在伺服器的 `secrets.json`（或 `H3TOYBOX_SECRETS` 指定的位置）。表單留空會沿用原金鑰，按「清除」再儲存會刪除該欄位的金鑰。
+
+## 🖼 生圖（設定頁「生圖 API」）
+
+| 來源 | 呼叫方式 |
+|---|---|
+| 💎 Gemini（預設） | Interactions API：`POST /v1beta/interactions`（`Api-Revision: 2026-05-20`），參考圖以 inline 圖片送出，`response_format` 指定 `image_size`（1K／2K／4K）與 `aspect_ratio`；模型預設 `gemini-nano-banana-2.1` |
+| 🔌 OpenAI 相容 | 沒有參考圖走 `/images/generations`，有參考圖走 `/images/edits`（multipart `image[]`）；尺寸依畫面比例選 1024×1024／1536×1024／1024×1536，伺服器不認得尺寸時改讓它自己決定 |
+
+- 生圖不經過 ComfyUI：背景執行緒呼叫 API，PNG 存到 `outputs/`，任務記 `image_file`；「＋加入素材庫」「🎬 變成影片」都從那裡讀。
+- `@圖片N` 照順序對應參考圖（最多 9 張），送出前改寫成「第 N 張圖」；沒有標記就照素材盤順序全部送出。
+- 生圖的提示詞不改寫、沒有 seed；生圖沒單獨填金鑰時沿用改寫的金鑰。「驗證」只列模型，不會真的生圖（不扣費）。
+- 進度以過去平均耗時（`stats.json` 的 `img_api`）估算；伺服器重啟時還在跑的生圖會標成失敗，請重新生成。
 
 ## 🤖 整片規劃模型
 
@@ -98,5 +119,5 @@ Colab 版 ③ 預設 `SAVE_TO_DRIVE`：DATA＝「我的雲端硬碟/H3Toybox」�
 
 ## Colab
 
-repo 根目錄的 `H3_Toybox.ipynb`：① 安裝 → ② 下載約 50 GB → ③ 啟動並用 Colab 內建代理開網頁。
-Colab 版的 `config.json` 由 ③ 寫入（`free_after_rewrite: true`：改寫完就卸載 9B 模型，避免和 H3 模型同時佔記憶體）。
+repo 根目錄的 `H3_Toybox.ipynb`：① 安裝 → ② 下載約 41 GB（只有影片模型）→ ③ 啟動並用 Colab 內建代理開網頁。
+Colab 版的 `config.json` 由 ③ 寫入（ComfyUI 網址、input 資料夾、導演 Skill 目錄；短片 Agent 預設 Gemini）。改寫、生圖、規劃的 API 金鑰在網頁 ⚙ 設定填。
