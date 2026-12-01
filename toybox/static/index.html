@@ -55,6 +55,7 @@
       <button data-mode="ref" class="mode pink active"><b>🧸 参考生成</b><small>图片・视频・声音当参考</small></button>
       <button data-mode="frames" class="mode blue"><b>🎞 首尾帧</b><small>指定第一帧、最后一帧</small></button>
       <button data-mode="text" class="mode yellow"><b>✏️ 纯文字</b><small>只靠一段描述</small></button>
+      <button data-mode="dh" class="mode pink"><b>🗣 数字人</b><small>一张人物照＋台词，说话视频</small></button>
     </div>
 
     <div id="refArea">
@@ -78,7 +79,7 @@
     </div>
 
     <div class="options">
-      <div class="opt">
+      <div class="opt" data-hide="dh">
         <label>画面比例</label>
         <div class="seg" id="aspectSeg"></div>
       </div>
@@ -104,7 +105,7 @@
         <label>秒数 <b id="secondsVal">10</b> 秒 <span id="extendNote" class="hint" hidden>（前 0.9 秒是接缝，会被剪掉）</span></label>
         <input id="seconds" type="range" min="3" max="15" step="1" value="10">
       </div>
-      <div class="opt" data-only="video agent">
+      <div class="opt" data-only="video agent" data-hide="dh">
         <label>动作强度 <span class="tip" title="关：只应用文戏 LoRA；开启：应用全部 LoRA，动作 LoRA 强度依等级缩放">?</span></label>
         <div class="seg" id="intensitySeg">
           <button data-v="off" class="active">关（文戏）</button><button data-v="low">低</button><button data-v="mid">中</button><button data-v="high">高</button>
@@ -114,7 +115,7 @@
         <label>导演 Skill</label>
         <select id="skill"><option value="">不使用</option></select>
       </div>
-      <div class="opt" data-only="video">
+      <div class="opt" data-only="video" data-hide="dh">
         <label>速度</label>
         <label class="switch"><input id="fastMode" type="checkbox" checked><span></span> ⚡ 快速模式 <small class="hint" id="fastHint">8 步</small></label>
       </div>

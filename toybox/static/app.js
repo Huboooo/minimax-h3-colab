@@ -11,16 +11,20 @@ const PLACEHOLDER = {
   text: "用文字描述整支视频：画面、动作、对白、声音。\n例：深夜的便利商店，店员一边打哈欠一边补货，门铃突然响起，一只淋湿的橘猫走了进来。",
   agent: "一句话说你想要的短片，参考图会自动分配到每一段。\n例：@图片1 的少女在月下花田遇见一只迷路的小狐狸，最后抱着它一起回家。\n做好之后，可以在下面用一句话修改（例：第二段改成下雨），只会重做受影响的段落。",
   projects: "写一句想法、粘贴一份大纲，按“🎬 开一部新作品”；或点击下方卡片继续做已有的作品。\n例：外送员小雨在暴雨夜送餐到顶楼豪宅，开门的是三年前不告而别的前男友阿凯……",
+  dh: "写这个人要说的话和语气（照片就是 @图片1，不写也会自动带上）。\n例：@图片1 的女生对着镜头微笑，轻快地说：“欢迎来到我的频道，今天带你逛夜市！”\n照片的比例就是视频的比例；用的是原数字人笔记本的单次 8 步流程。",
   image: "描述你想要的画面；有参考图就用 @ 标记它们。\n例：@图片1 的女孩穿着 @图片2 的外套，站在雨夜的霓虹街口，回头看镜头。\n画好之后按“🎬 变成视频”，这张图就会直接当首帧动起来。",
 };
-const TASK_NAME = { Ref2VA: "参考", T2VA: "纯文字", I2VA: "首帧", FL2VA: "首尾帧", L2VA: "尾帧", T2I: "文生图", Edit: "参考生图" };
+const TASK_NAME = { Ref2VA: "参考", T2VA: "纯文字", I2VA: "首帧", FL2VA: "首尾帧", L2VA: "尾帧", T2I: "文生图", Edit: "参考生图", DH: "数字人" };
 const REF_HINT = {
   ref: "在素材库按“＋参考”加入，再用 <b>@</b> 标记；视频可以切成“延伸”",
+  dh: "在素材库按“＋参考”加入一张人物照（只用第一张图片）",
   image: "最多 9 张参考图，用 <b>@</b> 标记；不标记就照顺序全部使用",
   agent: "角色、场景的参考图（照顺序叫 图片1、图片2…），规划模型会决定每一段用哪几张",
 };
 // tray-using modes that only take pictures
 const PICTURE_TRAY = new Set(["image", "agent"]);
+// modes whose tray takes pictures only (🗣 数字人 is a video mode, but its tray holds just the photo)
+const IMAGE_ONLY_TRAY = new Set([...PICTURE_TRAY, "dh"]);
 
 const state = {
   library: [], folders: [], folder: null, tray: [], libKind: "all", mode: "ref", first: null, last: null,
@@ -73,7 +77,7 @@ async function loadLibrary() {
 function cardActions(a) {
   const inTray = state.tray.some(t => t.id === a.id);
   const btns = [];
-  if (state.mode === "ref" || (PICTURE_TRAY.has(state.mode) && a.kind === "image"))
+  if (state.mode === "ref" || (IMAGE_ONLY_TRAY.has(state.mode) && a.kind === "image"))
     btns.push(`<button class="pill small yellow" data-act="add">${inTray ? "已加入 ✓" : "＋参考"}</button>`);
   if (state.mode === "frames" && a.kind === "image") {
     btns.push(`<button class="pill small mint" data-act="first">设为首帧</button>`);
@@ -106,7 +110,7 @@ function renderLibrary() {
         <button class="pill small" data-fact="rename">改名</button><button class="pill small" data-fact="delete">删除</button></div></div>`;
   });
   const cards = items.map(a => {
-    const inTray = (state.mode === "ref" || PICTURE_TRAY.has(state.mode)) && state.tray.some(t => t.id === a.id);
+    const inTray = (state.mode === "ref" || IMAGE_ONLY_TRAY.has(state.mode)) && state.tray.some(t => t.id === a.id);
     const slot = state.mode === "frames" ? (a.id === state.first ? "首帧" : a.id === state.last ? "尾帧" : "") : "";
     const extra = a.kind === "video" ? ` · ${a.duration}s${a.has_audio ? " · 有声" : ""}` : "";
     return `<div class="card ${inTray || slot ? "in-tray" : ""}" data-id="${a.id}" draggable="true">
@@ -182,7 +186,7 @@ function renderTray() {
 function addToTray(id) {
   if (state.tray.some(t => t.id === id)) return;
   const kind = assetById(id).kind;
-  if (PICTURE_TRAY.has(state.mode) && kind !== "image") return toast("这里只能用图片当参考", true);
+  if (IMAGE_ONLY_TRAY.has(state.mode) && kind !== "image") return toast("这里只能用图片当参考", true);
   const limits = { image: 9, video: 3, audio: 3 };
   if (state.tray.filter(t => assetById(t.id).kind === kind && !t.extend).length >= limits[kind])
     return toast(`${KIND_LABEL[kind]}最多 ${limits[kind]} 个`, true);
@@ -281,8 +285,12 @@ function setMode(mode) {
   for (const b of $("#modeTabs").children) b.classList.toggle("active", b.dataset.mode === mode);
   $("#modeTabs").hidden = group !== "video";
   for (const el of document.querySelectorAll(".opt[data-only]")) el.hidden = !el.dataset.only.split(" ").includes(group);
-  $("#refArea").hidden = !(mode === "ref" || PICTURE_TRAY.has(mode));
-  $("#refHint").innerHTML = REF_HINT[PICTURE_TRAY.has(mode) ? mode : "ref"];
+  for (const el of document.querySelectorAll(".opt[data-hide]")) if (el.dataset.hide.split(" ").includes(mode)) el.hidden = true;
+  $("#refArea").hidden = !(mode === "ref" || IMAGE_ONLY_TRAY.has(mode));
+  $("#refHint").innerHTML = REF_HINT[mode in REF_HINT ? mode : "ref"];
+  const secs = $("#seconds");  // 🗣 数字人 clips are 5–15 s
+  secs.min = mode === "dh" ? 5 : 3;
+  if (+secs.value < +secs.min) { secs.value = secs.min; $("#secondsVal").textContent = secs.value; }
   $("#rewriteRow").hidden = isAgent || isProjects;
   $("#agentRow").hidden = !isAgent;
   $("#agentPanel").hidden = !isAgent;
@@ -303,7 +311,7 @@ function renderHighlight() {
   const valid = new Set(trayLabels().filter(t => t.label).map(t => t.label));
   let html = "";
   let last = 0;
-  if (state.mode === "ref" || PICTURE_TRAY.has(state.mode)) {
+  if (state.mode === "ref" || IMAGE_ONLY_TRAY.has(state.mode)) {
     for (const m of ta.value.matchAll(MENTION_RE)) {
       const kind = MENTION_KIND[m[1].toLowerCase()] || MENTION_KIND[m[1]];
       const ok = valid.has(KIND_LABEL[kind] + m[2]);
@@ -334,7 +342,7 @@ function caretCoords(ta) {
 const menu = { open: false, items: [], index: 0, start: 0 };
 
 function updateMentionMenu() {
-  if (state.mode !== "ref" && !PICTURE_TRAY.has(state.mode)) return closeMenu();
+  if (state.mode !== "ref" && !IMAGE_ONLY_TRAY.has(state.mode)) return closeMenu();
   const ta = $("#prompt");
   const upto = ta.value.slice(0, ta.selectionStart);
   const m = upto.match(/@([^\s@]{0,12})$/);
@@ -372,7 +380,7 @@ function insertMention(label, replaceFrom) {
 // ------------------------------------------------------------ rewrite + generate
 function requestBody() {
   return {
-    mode: state.mode, prompt: $("#prompt").value, tray: state.mode === "ref" || state.mode === "image" ? state.tray : [],
+    mode: state.mode, prompt: $("#prompt").value, tray: ["ref", "image", "dh"].includes(state.mode) ? state.tray : [],
     image_size: state.imageSize,
     first_id: state.mode === "frames" ? state.first : null, last_id: state.mode === "frames" ? state.last : null,
     seconds: +$("#seconds").value, aspect: state.aspect, resolution: state.resolution, intensity: state.intensity,
@@ -397,7 +405,9 @@ function validate() {
   const body = requestBody();
   if (!body.prompt.trim()) throw new Error("请先写一段描述喔");
   if (body.mode === "frames" && !body.first_id && !body.last_id) throw new Error("首尾帧模式至少要放一张首帧或尾帧");
-  if (body.mode === "ref" || body.mode === "image") {
+  if (body.mode === "dh" && !body.tray.some(t => assetById(t.id)?.kind === "image"))
+    throw new Error("数字人模式需要一张人物照：在素材库按“＋参考”加入");
+  if (body.mode === "ref" || body.mode === "image" || body.mode === "dh") {
     const valid = new Set(trayLabels().filter(t => t.label).map(t => t.label));
     for (const m of body.prompt.matchAll(MENTION_RE)) {
       const kind = MENTION_KIND[m[1].toLowerCase()] || MENTION_KIND[m[1]];

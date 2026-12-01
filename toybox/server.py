@@ -1176,6 +1176,8 @@ def lmstudio_plan(oa, rw, system, parts, max_tokens, *, stream=False, on_event=N
 
 
 def rewrite(cfg, req):
+    if req.get("mode") == "dh":  # 🗣 数字人 rewrites like 🧸 参考 with the photo as @图片1
+        req = dh_as_ref(req, dh_photo(req))
     tagged, chosen, task, src = collect(cfg, req, req["prompt"])
     duration = float(req["seconds"])
     system, parts = rewrite_message(cfg, tagged, chosen, task, duration, req.get("skill"), src)
@@ -1451,6 +1453,61 @@ def generate(cfg, req, *, attempt=None):
     prompt_id = queue_prompt(cfg, wf, attempt) if attempt else queue_prompt(cfg, wf)
     job.update(id=prompt_id, status="queued")
     save_job(job, attempt)
+    return job
+
+
+# ---------------------------------------------------------------- 🗣 数字人 (one photo + lines → talking clip)
+# The former Digital Human notebook's graph: TurboFusion, one Euler 8-step KSampler, SigmaShift 12/3, no LoRAs,
+# the photo's own aspect ratio. Its sampler and save node carry Toybox's ids (N_SAMPLER, "sv"), so progress,
+# finishing, the library and 🎬 reuse work exactly as for the other video jobs.
+DH_TEMPLATE = ROOT / "DH.json"
+DH_PROMPT, DH_IMAGE, DH_SECONDS, DH_SCALE = "7", "5", "56", "61"
+DH_MEGAPIXELS = {"480P": 0.4, "720P": 0.9, "1080P": 2.0}
+
+
+def dh_photo(req):
+    index = {i["id"]: i for i in library_index()}
+    photos = [index[t["id"]] for t in req.get("tray", []) if index.get(t["id"], {}).get("kind") == "image"]
+    if not photos:
+        raise ValueError("数字人模式需要一张人物照：在素材库按“＋参考”加入")
+    return photos[0]
+
+
+def dh_as_ref(req, photo):
+    """The 🧸 参考 request equivalent of a 🗣 数字人 one: the photo is @图片1 (added if the text never names it)."""
+    text = req.get("prompt", "")
+    if not MENTION_RE.search(text):
+        text = "@图片1 " + text
+    return dict(req, mode="ref", prompt=text, tray=[{"id": photo["id"]}])
+
+
+def generate_dh(cfg, req):
+    if not req.get("prompt", "").strip():
+        raise ValueError("请先写台词或描述")
+    photo = dh_photo(req)
+    seconds = max(5, min(15, int(float(req.get("seconds", 10)))))
+    ref = dh_as_ref(req, photo)
+    tagged, chosen, task, _ = collect(cfg, ref, ref["prompt"])
+    final_text = req.get("final_prompt") or raw_prompt(tagged, task, seconds, chosen, None)
+    resolution = req.get("resolution") if req.get("resolution") in DH_MEGAPIXELS else "720P"
+    megapixels = DH_MEGAPIXELS[resolution]
+    pw, ph = photo.get("width") or 1, photo.get("height") or 1
+    scale = (megapixels * 1_000_000 / (pw * ph)) ** 0.5
+    seed = req.get("seed")
+    seed = int(seed) if seed not in (None, "", -1) else random.randint(0, 2**48)
+    wf = json.loads(DH_TEMPLATE.read_text(encoding="utf-8"))
+    wf[DH_PROMPT]["inputs"]["prompt"] = final_text
+    wf[DH_IMAGE]["inputs"]["image"] = photo["comfy_name"]
+    wf[DH_SECONDS]["inputs"]["value"] = seconds
+    wf[DH_SCALE]["inputs"]["megapixels"] = megapixels
+    wf[N_SAMPLER]["inputs"]["seed"] = seed
+    job = {"id": uuid.uuid4().hex[:12], "created": time.time(), "status": "queued", "mode": "dh", "task": "DH",
+           "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": "auto",
+           "resolution": resolution, "width": round32(pw * scale), "height": round32(ph * scale), "seconds": seconds,
+           "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}], "fast": True,
+           "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "transition_step": 0}
+    job["id"] = queue_prompt(cfg, wf)
+    save_job(job)
     return job
 
 
@@ -1778,7 +1835,7 @@ def _refresh_jobs(cfg):
             entry = history_entry(cfg, job["id"])
             if entry:
                 st = MONITOR.snapshot(job["id"])
-                if st:
+                if st and job.get("mode") != "dh":  # the single-pass 🗣 graph would skew SelfLift's timings
                     learn(job, st)
                 if entry["status"].get("status_str") == "error":
                     job.update(status="error", error=execution_error(entry))
@@ -2457,7 +2514,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(rewrite(cfg, b))
             if url.path == "/api/generate":
                 b = self.body_json()
-                return self.send_json(generate_image(cfg, b) if b.get("mode") == "image" else generate(cfg, b))
+                mode = b.get("mode")
+                job = generate_image(cfg, b) if mode == "image" else generate_dh(cfg, b) if mode == "dh" else generate(cfg, b)
+                return self.send_json(job)
             if url.path == "/api/agent/start":
                 return self.send_json(agent_start(cfg, self.body_json()))
             if url.path == "/api/agent/revise":
