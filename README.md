@@ -13,7 +13,7 @@
 
 | 筆記本 | 用途 | 開啟 |
 |---|---|---|
-| **H3_Toybox** 🧸 | 網頁前端：參考生成／頭尾格／純文字／🗣 數字人／延伸影片；🖼 生圖（API）；🤖 短片 Agent；✨ 提示詞改寫（API）。ComfyUI 只在背景當引擎，約 41 GB 模型 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Huboooo/minimax-h3-colab/blob/main/H3_Toybox.ipynb) |
+| **H3_Toybox** 🧸 | 網頁前端：參考生成／首尾幀／純文字／🗣 數字人／延伸影片；🖼 生圖（API）；🤖 短片 Agent；✨ 提示詞改寫（API）。ComfyUI 只在背景當引擎，約 41 GB 模型 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Huboooo/minimax-h3-colab/blob/main/H3_Toybox.ipynb) |
 
 > 一律從上面的按鈕開啟：筆記本改版只要更新這個 repo，按鈕永遠開到最新版，不必再傳新的分享網址。
 
@@ -23,9 +23,9 @@
 
 - **Google AI Pro 訂閱**（Colab Pro 的運算單元）。L4 約每小時 1.5 個運算單元。
 - 執行階段選 **L4 GPU**。A100 也能跑但很耗點數；**T4 跑不動**（int8 模型需要 compute capability 8.0 以上）。
-- **API 金鑰**：提示詞改寫、生圖、短片規劃都用 API，第一次打開網頁先到 ⚙ 設定填。
+- **API 金鑰**：提示詞改寫、生圖、短片規劃都用 API，第一次打開網頁先到 ⚙ 设置填。
   - **Gemini**（一把 Google AI Studio 金鑰就能改寫＋生圖＋規劃；生圖沒單獨填金鑰時沿用改寫的），或
-  - **OpenAI 相容端點**（OpenAI、OpenRouter、LM Studio、vLLM…；生圖要支援 `/images/generations` 與 `/images/edits`）。
+  - **OpenAI 相容端點**（OpenAI、OpenRouter、vLLM…；生圖要支援 `/images/generations` 與 `/images/edits`）。
 - （建議）**Hugging Face 唯讀權杖**：左側欄「🔑 密鑰」新增 `HF_TOKEN`，並開啟「筆記本存取權」。沒有也能下載，只是人多時可能被限速。
 
 ## 操作步驟
@@ -35,31 +35,29 @@
    ![Colab 首頁](docs/images/01_colab_home.png)
    ![從 GitHub 開啟](docs/images/02_open_from_github.png)
 
-2. 由上往下跑三格：
-   - **①** 先檢查 GPU 與驅動，不符合就直接停下、不會安裝任何東西；通過才安裝 ComfyUI、3 個節點組與 H3 Toybox。
-   - **②** 下載約 41 GB 的影片模型。`USE_DRIVE_CACHE` 預設不勾（直接從 Hugging Face 最快）；撞到 HF 流量上限時才勾，改從「我的雲端硬碟/H3_models」複製。
-   - **③** 背景啟動 ComfyUI 與 H3 Toybox，下方出現的連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
-3. 網頁打開後到 **⚙ 設定** 填 API 金鑰，就可以開始用了。
-
-> ③ 需要瀏覽器登入**跟 Colab 同一個 Google 帳號**。帳號不同時改用 **③-b**（cloudflare 網址）。
-> ⚠️ ③-b 的網址沒有密碼，拿到的人都能用你的 GPU，不要貼到公開的地方。
+2. 只要跑 **① 一鍵部署**：檢查 GPU 與驅動（不符合就停下、什麼都不裝）→ 掛雲端硬碟（第一次跳出授權視窗，按同意）→ 安裝 ComfyUI、3 個節點組與 H3 Toybox → 下載約 41 GB 的影片模型 → 背景啟動 → 出現網頁連結。連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
+   - **重跑 ① 就是更新程式並重啟**：已裝的、已下載的模型會跳過。
+   - **②** 連結失效或分頁關掉時，重新打開網頁。
+   - **③（可選）** 瀏覽器登入的 Google 帳號和 Colab 不同時，改用 cloudflare 網址。⚠️ 網址沒有密碼，拿到的人都能用你的 GPU，不要貼到公開的地方。
+   - **🔍** 出問題時看 GPU、安裝、ComfyUI 與 H3 Toybox 的紀錄。
+3. 網頁打開後到 **⚙ 设置** 填 API 金鑰，就可以開始用了。
 
 ## 網頁裡能做的事
 
 | 功能 | 說明 |
 |---|---|
-| 🧸 參考生成 | 圖片 9 張／影片 3 支／聲音 3 段當參考，提示詞裡用 `@圖片1` 標記 |
-| 🎞 頭尾格 | 只放首格、只放尾格、或兩張都放 |
+| 🧸 參考生成 | 圖片 9 張／影片 3 支／聲音 3 段當參考，提示詞裡用 `@图片1` 標記 |
+| 🎞 首尾幀 | 只放首幀、只放尾幀、或兩張都放 |
 | ✏️ 純文字 | 只靠一段描述 |
 | 🗣 數字人 | 一張人物照＋台詞 → 會說話的影片。用原數字人筆記本的流程：單次 Euler 8 步、不掛 LoRA、照片比例就是影片比例；5～15 秒 |
-| 🧵 延伸影片 | 參考影片勾「延伸這支影片」，新片段從它的最後一格接下去，並自動接回原片 |
-| 🖼 圖片 | Gemini（Nano Banana）或 OpenAI 相容生圖 API；文生圖或拿最多 9 張圖做編輯；畫好按「🎬 變成影片」當首格 |
-| 🤖 短片 Agent | 一句話規劃成多段短片；中斷後可以「繼續短片」 |
+| 🧵 延伸影片 | 參考影片勾「延伸」，新片段從它的最後一格接下去，並自動接回原片 |
+| 🖼 圖片 | Gemini（Nano Banana）或 OpenAI 相容生圖 API；文生圖或拿最多 9 張圖做編輯；畫好按「🎬 變成影片」當首幀 |
+| 🤖 短片 Agent | 一句話規劃成多段短片；中斷後可以繼續，做好後可以用一句話修改 |
 | ✨ 提示詞改寫 | 用 API 把中文描述擴寫成 H3 規格的英文提示詞；導演 Skill 可選「產品廣告｜豎屏快節奏」等 |
 
 詳細說明在 [`toybox/README.md`](toybox/README.md)。
 
-## 模型（② 下載，約 41 GB）
+## 模型（① 會下載，約 41 GB）
 
 | 檔案 | 來源 | 大小 |
 |---|---|---|

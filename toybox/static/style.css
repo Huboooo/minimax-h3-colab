@@ -1182,7 +1182,7 @@ mark.m-bad { background: rgba(239, 68, 68, 0.15); border-bottom: 2px solid #ef44
   100% { transform: scale(1); }
 }
 
-/* 设定弹窗 (Dialog) */
+/* 设置弹窗 (Dialog) */
 dialog {
   background: #ffffff;
   color: var(--ink);
