@@ -1,15 +1,15 @@
-"""H3 Toybox - a cute web frontend for MiniMax H3 on top of a running ComfyUI.
+"""H3 Toybox - a web front end for MiniMax H3 on a Colab GPU, driving a ComfyUI that runs in the background.
 
-Modes
-  ref     Ref2VA: up to 9 images / 3 videos / 3 audios as references (@图片1 ...).
-          One tray video can be marked "extend": its tail is pinned into the head of the
-          new clip (H3 Motion Context) and the result is joined back onto the source.
+Video modes
+  ref     Ref2VA: up to 9 images / 3 videos / 3 audios as references (@图片1 ...). One tray video can be
+          marked "extend": its tail is pinned into the head of the new clip (H3 Motion Context) and the
+          result is joined back onto the source.
   frames  I2VA / FL2VA / L2VA: first frame, last frame, or both (MiniMaxH3ImageToVideo).
   text    T2VA: text only.
+  dh      🗣 数字人: one photo + lines, the single-pass graph in DH.json.
+Prompt rewriting, 🖼 pictures and the 🤖 short-film planner use remote APIs (Gemini / OpenAI-compatible).
 
-Run with ComfyUI's embedded python (stdlib + PIL + av, all already installed):
-    F:\\CUI\\python_embeded\\python.exe -I server.py
-then open http://127.0.0.1:8190
+Started by the H3_Toybox notebook (env H3TOYBOX_DATA, H3TOYBOX_SECRETS, H3TOYBOX_PORT); stdlib + PIL + av only.
 """
 import base64
 import copy
@@ -42,7 +42,8 @@ TEMPLATE_PATH = ROOT / "WF.json"
 # Everything the user makes lives under DATA (Colab points it at Google Drive so a dropped runtime loses nothing).
 DATA = Path(os.environ.get("H3TOYBOX_DATA") or ROOT)
 LIBRARY = DATA / "library"
-OUTPUTS = DATA / "outputs"
+OUTPUTS = DATA / "outputs"  # Toybox's own files: joined extensions, API pictures
+COMFY_OUTPUT = DATA / "output"  # where the notebook tells ComfyUI to save (--output-directory)
 CONFIG_PATH = DATA / "config.json"
 JOBS_PATH = DATA / "jobs.json"
 FOLDERS_PATH = LIBRARY / "folders.json"
@@ -56,14 +57,16 @@ IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".avi"}
 AUDIO_EXT = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
 
+# MiniMax's official prompt-writing guides (downloaded by the notebook, not shipped in this repo)
+GUIDES = {"ref": ROOT / "guides" / "VIDEO_PROMPT_WRITING_GUIDE_ref_en.md",
+          "base": ROOT / "guides" / "VIDEO_PROMPT_WRITING_GUIDE_base_en.md"}
+PROVIDERS = ("gemini", "openai")  # every remote model (rewriter, planner, pictures) is one of these
+
 DEFAULT_CONFIG = {
+    # machine paths: the notebook writes the real ones into config.json at every start
     "comfy_url": "http://127.0.0.1:8188",
-    "comfy_input_dir": r"F:\CUI\ComfyUI\input",
-    "guides": {
-        "ref": str(ROOT / "guides" / "VIDEO_PROMPT_WRITING_GUIDE_ref_en.md"),
-        "base": str(ROOT / "guides" / "VIDEO_PROMPT_WRITING_GUIDE_base_en.md"),
-    },
-    "skills_dir": r"F:\CUI\ComfyUI\custom_nodes\minimax-h3-seedance-music3-prompt-enhancer-t8\directional_skills",
+    "comfy_input_dir": "/content/ComfyUI/input",
+    "skills_dir": "/content/t8-enhancer/directional_skills",
     "rewriter": {
         "max_length": 8192,  # output token limit sent to the API
         "temperature": 0.7,
@@ -86,18 +89,14 @@ DEFAULT_CONFIG = {
     "intensity_multipliers": {"low": 0.6, "mid": 1.0, "high": 1.3},
     # extension (H3 Motion Context): frames of the source tail pinned into the new clip
     "extend": {"context_length": "22", "audio_context_length": 24, "tail_seconds": 3.0},
-    # 🤖 短片 Agent: the planner that turns refs + one instruction into a segment contract.
-    # openai = any OpenAI-compatible server (the local MoE on llama.cpp by default);
-    # gemini = Google API, key read from key_file at call time (never copied into config or the browser)
+    # 🤖 短片 Agent: the planner that turns refs + one instruction into a segment contract
     "agent": {
-        "provider": "openai",
-        "openai": {"base_url": "http://127.0.0.1:8080/v1", "api_key": "", "model": "qwen36-35b-a3b"},
+        "provider": "gemini",
         "gemini": {"api_key": "", "model": "gemini-3.5-flash-lite"},
-        "gemini_key_file": "",
+        "openai": {"base_url": "", "api_key": "", "model": ""},
         "temperature": 0.6,
         "max_seconds": 60,
         "max_tokens": 4096,
-        "lmstudio_no_thinking": False,
         "stream": False,
     },
     # 🖼 图片 tab: remote image APIs only. gemini = Gemini Interactions API; openai = OpenAI-compatible /images
@@ -107,14 +106,19 @@ DEFAULT_CONFIG = {
         "openai": {"base_url": "https://api.openai.com/v1", "api_key": "", "model": "gpt-image-2.5-flare"},
     },
 }
+# config.json holds only what the settings page edits plus the machine paths the notebook writes;
+# everything else always follows DEFAULT_CONFIG
+EDITABLE = ("rewriter", "agent", "image", "loras")
+MACHINE = ("comfy_url", "comfy_input_dir", "skills_dir")
 # picture size buttons (Gemini image_size; the OpenAI-compatible size follows the aspect ratio)
-IMAGE_SIZES = {"1K": 1024, "2K": 2048, "4K": 4096}
+IMAGE_SIZES = ("1K", "2K", "4K")
 
 # Node ids in WF.json that the server rewires
-N_COND, N_SAMPLER, N_SCHED, N_SHIFT, N_BRIDGE, N_CHUNK = "265", "397", "261", "333", "402", "401"
-N_VAE, N_AVAE, N_CLIP, N_LEN, N_SECONDS = "36", "37", "38", "250", "259"
+N_COND, N_SAMPLER, N_SCHED, N_BRIDGE, N_CHUNK = "265", "397", "261", "402", "401"
+N_VAE, N_AVAE, N_CLIP, N_SECONDS = "36", "37", "38", "259"
 N_DECODE, N_ADECODE = "253", "254"
-PREVIEW_ONLY = ("329", "364", "51", "252")  # preview override + VHS + sample inputs
+N_PREVIEW = "329"  # ModelPreviewOverrideKJ: a pass-through only the ComfyUI canvas needs
+PREVIEW_ONLY = ("364", "51", "252")  # VHS_VideoCombine + the template's sample inputs
 
 SYSTEM_REF = (
     "You enhance prompts for reference-conditioned video and audio generation (Ref2VA). "
@@ -170,6 +174,45 @@ def deep_merge(base, extra):
     return base
 
 
+def update_stats(sample, digits=3, *, count_run=False):
+    """Fold measured times into stats.json as a moving average. With count_run, the first counted run
+    replaces the built-in defaults instead of averaging with them."""
+    with lock:
+        stats = load_json(STATS_PATH, DEFAULT_STATS)
+        fresh = count_run and not stats.get("runs")
+        for k, v in sample.items():
+            stats[k] = round(v if fresh or k not in stats else stats[k] * 0.6 + v * 0.4, digits)
+        if count_run:
+            stats["runs"] = stats.get("runs", 0) + 1
+        save_json(STATS_PATH, stats)
+
+
+def pick_seed(value):
+    return int(value) if value not in (None, "", -1) else random.randint(0, 2**48)
+
+
+def open_rgb(path, side=None):
+    """A picture file, EXIF-rotated and RGB, shrunk to fit side × side when side is given."""
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+    if side:
+        im.thumbnail((side, side))
+    return im
+
+
+def find_job(job_id):
+    return next((j for j in load_json(JOBS_PATH, []) if j["id"] == job_id), None)
+
+
+def update_job(job_id, **fields):
+    with lock:
+        jobs = load_json(JOBS_PATH, [])
+        for j in jobs:
+            if j["id"] == job_id:
+                j.update(fields)
+        save_json(JOBS_PATH, jobs)
+
+
 API_KEYS = (
     ("rewriter", "gemini", "gemini"),
     ("rewriter", "openai", "openai"),
@@ -181,100 +224,78 @@ API_KEYS = (
 CONFIG_LOCK = threading.RLock()
 
 
+def migrate_config(saved):
+    """config.json holds only the settings page's sections and the notebook's machine paths. Anything else was
+    written by older versions (H3 Studio, the local 9B rewriter and picture engines, the desktop planner, defaults
+    frozen by an old save, keys kept in config.json) and is dropped here."""
+    for key in [k for k in saved if k not in EDITABLE and k not in MACHINE]:
+        saved.pop(key)
+    stale = {"rewriter": ("model", "thinking", "mtp", "top_k"),
+             "agent": ("base_url", "model", "gemini_model", "gemini_key_file", "lmstudio_no_thinking"),
+             "image": ("engine", "ph3", "unet", "clip", "vae", "steps", "cfg", "spec_t2i", "spec_edit", "installed")}
+    for section, keys in stale.items():
+        group = saved.get(section)
+        if not isinstance(group, dict):
+            continue
+        for key in keys:
+            group.pop(key, None)
+        if group.get("provider") not in (None, *PROVIDERS):
+            group["provider"] = "gemini"
+        for provider in PROVIDERS:
+            if isinstance(group.get(provider), dict):
+                group[provider].pop("api_key", None)
+                group[provider].pop("has_key", None)
+    return saved
+
+
 def load_config():
+    """DEFAULT_CONFIG + config.json + the keys in secrets.json. The planner and the picture API reuse the
+    rewriter's key for the same provider until they get their own (an explicitly cleared key stays cleared)."""
     with CONFIG_LOCK:
-        saved = load_json(CONFIG_PATH, {})
+        saved = migrate_config(load_json(CONFIG_PATH, {}))
         secrets = load_json(SECRETS_PATH, {})
-    saved.pop("guide_path", None)  # H3 Studio's single-guide key
-    saved.pop("free_after_rewrite", None)  # the local 9B rewriter is gone: rewriting is API-only
-    for key in ("model", "thinking", "mtp", "top_k"):
-        saved.get("rewriter", {}).pop(key, None)
     cfg = deep_merge(copy.deepcopy(DEFAULT_CONFIG), saved)
-    if cfg["rewriter"].get("provider") not in ("gemini", "openai"):
-        cfg["rewriter"]["provider"] = "gemini"
     for section, provider, name in API_KEYS:
         if name in secrets:
             cfg[section][provider]["api_key"] = secrets[name]
-    # Seed each new planner profile from the settings the old planner actually used.
-    # Once saved, even an empty value is independent from the rewriter.
-    agent = cfg["agent"]
-    saved_agent = saved.get("agent", {})
-    if "openai" not in saved_agent:
-        shared = cfg["rewriter"]["openai"]
-        if (shared.get("base_url") or "").strip():
-            agent["openai"] = dict(shared)
-        else:
-            for key in ("base_url", "model"):
-                if key in saved_agent:
-                    agent["openai"][key] = saved_agent[key]
-        if "agent_openai" in secrets:
-            agent["openai"]["api_key"] = secrets["agent_openai"]
-    if "gemini" not in saved_agent:
-        agent["gemini"]["model"] = saved_agent.get("gemini_model", agent["gemini"]["model"])
-        agent["gemini"]["api_key"] = secrets.get("agent_gemini", cfg["rewriter"]["gemini"]["api_key"])
-    # 🖼 picture API: until it has its own key, reuse the rewriter's (one Google / OpenAI key usually covers both).
-    # Older configs hold the local engines' settings; only the API profiles remain.
-    image = cfg["image"]
-    for key in ("engine", "ph3", "unet", "clip", "vae", "steps", "cfg", "spec_t2i", "spec_edit", "installed"):
-        image.pop(key, None)
-    if image.get("provider") not in ("gemini", "openai"):
-        image["provider"] = "gemini"
-    if "image_gemini" not in secrets:
-        image["gemini"]["api_key"] = cfg["rewriter"]["gemini"]["api_key"]
-    if "image_openai" not in secrets:
-        image["openai"]["api_key"] = cfg["rewriter"]["openai"]["api_key"]
+        elif section != "rewriter":
+            cfg[section][provider]["api_key"] = cfg["rewriter"][provider]["api_key"]
     return cfg
 
 
-def model_endpoint(cfg, section, provider):
-    conf = dict(cfg[section][provider])
-    if section == "agent" and provider == "gemini":
-        key_file = Path(cfg["agent"].get("gemini_key_file") or "")
-        if key_file.is_file():
-            conf["api_key"] = key_file.read_text(encoding="utf-8").strip()
-    return conf
-
-
 def public_config(cfg):
-    """Config for the browser: API keys are never sent back, only whether one is stored."""
+    """Config for the browser: API keys are never sent back, only whether one is in use."""
     out = copy.deepcopy(cfg)
     for section, provider, _ in API_KEYS:
         conf = out[section][provider]
         conf["has_key"] = bool(conf.get("api_key"))
         conf["api_key"] = ""
-    if Path(cfg["agent"].get("gemini_key_file") or "").is_file():
-        out["agent"]["gemini"]["has_key"] = True
     return out
 
 
 def save_config(new):
-    """An empty api_key from the form keeps the stored key; "__CLEAR__" removes it."""
+    """Store what the settings page edits. A key left empty keeps the stored one; "__CLEAR__" removes it.
+    Planner / picture keys are stored only once set or cleared on their own, so until then they follow
+    the rewriter's key; a cleared one is kept as "" so it no longer falls back."""
     with CONFIG_LOCK:
-        old = load_config()
-        new = {k: copy.deepcopy(new[k]) for k in DEFAULT_CONFIG if k in new}
-        if "max_tokens" in new.get("agent", {}):
-            value = new["agent"]["max_tokens"]
-            if type(value) is not int or value <= 0:
-                raise ValueError("规划输出上限须为正整数")
+        new = {k: copy.deepcopy(new[k]) for k in EDITABLE if k in new}
+        value = new.get("agent", {}).get("max_tokens", 1)
+        if type(value) is not int or value <= 0:
+            raise ValueError("规划输出上限须为正整数")
+        old_secrets = load_json(SECRETS_PATH, {})
         secrets = {}
         for section, provider, name in API_KEYS:
-            group = new.setdefault(section, {})
-            draft = group.get(provider, {})
-            profile = dict(old[section][provider], **draft)
-            entered = (draft.get("api_key") or "").strip()
-            if entered and section == "agent" and provider == "gemini":
-                group["gemini_key_file"] = ""  # an explicit key or Clear replaces the old key-file source
-            key = "" if entered == "__CLEAR__" else entered or old[section][provider].get("api_key", "")
-            if key:
-                secrets[name] = key
-            profile.pop("api_key", None)
+            profile = new.get(section, {}).get(provider) or {}
+            entered = (profile.pop("api_key", "") or "").strip()
             profile.pop("has_key", None)
-            group[provider] = profile
-        stored = deep_merge(load_json(CONFIG_PATH, {}), new)
-        for section, provider, _ in API_KEYS:  # keys written by older versions into config.json
-            stored[section][provider].pop("api_key", None)
-        for key in ("base_url", "model", "gemini_model"):
-            stored["agent"].pop(key, None)
+            if entered == "__CLEAR__":
+                if section != "rewriter":
+                    secrets[name] = ""
+            elif entered:
+                secrets[name] = entered
+            elif name in old_secrets:
+                secrets[name] = old_secrets[name]
+        stored = deep_merge(migrate_config(load_json(CONFIG_PATH, {})), new)
         if secrets or SECRETS_PATH.exists():
             SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
             save_json(SECRETS_PATH, secrets)
@@ -336,18 +357,6 @@ def has_chunk_ffn(cfg):
     return _HAS_CHUNK_FFN
 
 
-def wait_prompt(cfg, prompt_id, timeout=1800):
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        entry = history_entry(cfg, prompt_id)
-        if entry:
-            if entry["status"].get("status_str") == "error":
-                raise RuntimeError(execution_error(entry))
-            return entry
-        time.sleep(1.0)
-    raise RuntimeError("等待 ComfyUI 超时")
-
-
 def execution_error(entry):
     for name, msg in entry["status"].get("messages", []):
         if name == "execution_error":
@@ -355,7 +364,20 @@ def execution_error(entry):
     return "ComfyUI 运行失败"
 
 
+def local_comfy_file(fileinfo):
+    """A ComfyUI output file on this disk (the notebook starts ComfyUI with --output-directory DATA/output)."""
+    if fileinfo.get("type", "output") != "output":
+        return None
+    path = (COMFY_OUTPUT / fileinfo.get("subfolder", "") / fileinfo["filename"]).resolve()
+    return path if COMFY_OUTPUT.resolve() in path.parents and path.is_file() else None
+
+
 def comfy_download(cfg, fileinfo, dest):
+    """Copy a ComfyUI output file to dest: straight from disk when possible, otherwise through ComfyUI's /view."""
+    local = local_comfy_file(fileinfo)
+    if local:
+        shutil.copyfile(local, dest)
+        return
     q = urllib.parse.urlencode({"filename": fileinfo["filename"], "subfolder": fileinfo.get("subfolder", ""),
                                 "type": fileinfo.get("type", "output")})
     with urllib.request.urlopen(cfg["comfy_url"].rstrip("/") + "/view?" + q, timeout=600) as r, open(dest, "wb") as f:
@@ -561,18 +583,17 @@ def learn(job, st):
         sample["high_step"] = sorted(high)[len(high) // 2] / att
     if job.get("extend"):
         sample["post"] = max(0.0, sample["post"] - 12 / lin)
-    with lock:
-        stats = load_json(STATS_PATH, DEFAULT_STATS)
-        for k, v in sample.items():
-            stats[k] = round(stats[k] * 0.6 + v * 0.4, 3) if stats.get("runs") else round(v, 3)
-        stats["runs"] = stats.get("runs", 0) + 1
-        save_json(STATS_PATH, stats)
+    update_stats(sample, count_run=True)
 
 
 # ---------------------------------------------------------------- asset library
 
 def library_index():
     return load_json(LIBRARY / "library.json", [])
+
+
+def library_by_id():
+    return {i["id"]: i for i in library_index()}
 
 
 def probe_video(path):
@@ -638,11 +659,10 @@ def add_asset(cfg, filename, body, folder=None, *, from_job=None):
         item["from_job"] = from_job
     thumb = LIBRARY / f"{asset_id}_thumb.jpg"
     if kind == "image":
-        with Image.open(stored) as im:
-            im = ImageOps.exif_transpose(im).convert("RGB")
-            item["width"], item["height"] = im.size
-            im.thumbnail((360, 360))
-            im.save(thumb, quality=85)
+        im = open_rgb(stored)
+        item["width"], item["height"] = im.size
+        im.thumbnail((360, 360))
+        im.save(thumb, quality=85)
         item["thumb"] = thumb.name
     elif kind == "video":
         duration, fps, has_audio, w, h = probe_video(stored)
@@ -662,38 +682,31 @@ def add_asset(cfg, filename, body, folder=None, *, from_job=None):
 
 
 def add_output_to_library(cfg, job_id, folder=None, *, reuse=False):
-    job = next((j for j in load_json(JOBS_PATH, []) if j["id"] == job_id), None)
+    job = find_job(job_id)
     if not job or job.get("status") != "done":
-        raise ValueError("这个工作还没有完成的视频")
-    if reuse or job.get("image") or job.get("image_file"):
+        raise ValueError("这个工作还没有完成")
+    if reuse or job.get("image_file"):
         # 🎬 变成视频 and ＋加入素材库 on the same picture must not stack up copies in the library
-        known = next((i for i in library_index() if i.get("from_job") == job_id and (LIBRARY / i["file"]).is_file()), None)
+        known = asset_from_job(job_id)
         if known:
             return known
     if job.get("image_file"):  # a picture from the image API, saved under OUTPUTS
         return add_asset(cfg, job["image_file"], (OUTPUTS / job["image_file"]).read_bytes(), folder, from_job=job_id)
-    if job.get("image"):  # a picture made by ComfyUI before the image APIs
-        tmp = OUTPUTS / f"_lib_{job_id}.png"
-        comfy_download(cfg, job["image"], tmp)
-        body = tmp.read_bytes()
-        tmp.unlink(missing_ok=True)
-        return add_asset(cfg, job["image"]["filename"], body, folder, from_job=job_id)
     if job.get("full_video"):
         body, name = (OUTPUTS / job["full_video"]).read_bytes(), job["full_video"]
     else:
-        v = job["video"]
-        path = local_comfy_video(v) if reuse else None
-        name = v["filename"]
-        if path:
-            body = path.read_bytes()
-        else:
-            tmp = OUTPUTS / f"_lib_{job_id}.mp4"
-            try:
-                comfy_download(cfg, v, tmp)
-                body = tmp.read_bytes()
-            finally:
-                tmp.unlink(missing_ok=True)
+        name, tmp = job["video"]["filename"], OUTPUTS / f"_lib_{job_id}.mp4"
+        try:
+            comfy_download(cfg, job["video"], tmp)
+            body = tmp.read_bytes()
+        finally:
+            tmp.unlink(missing_ok=True)
     return add_asset(cfg, name, body, folder, from_job=job_id if reuse else None)
+
+
+def asset_from_job(job_id):
+    """The library item made from this job, if its file is still there."""
+    return next((i for i in library_index() if i.get("from_job") == job_id and (LIBRARY / i["file"]).is_file()), None)
 
 
 def delete_asset(cfg, asset_id):
@@ -763,7 +776,7 @@ def resolve_mentions(text, tray):
     Only mentioned assets are used, numbered by first mention, like H3Easy's per-segment binding.
     Returns (text_with_tags, {"image": [...], "video": [...], "audio": [...]}).
     """
-    index = {i["id"]: i for i in library_index()}
+    index = library_by_id()
     by_kind = {"image": [], "video": [], "audio": []}
     for entry in tray:
         item = index.get(entry["id"])
@@ -893,11 +906,10 @@ REF_SECTIONS = ("subject_definitions", "summary", "retention_analysis", "detaile
 def normalize_base(text, task, duration):
     """Bring the rewriter's answer into the base guide's format.
 
-    The rewriter was trained on Ref2VA, so for T2VA/I2VA/FL2VA/L2VA it sometimes answers in the
-    six Ref2VA sections. Keep its description, map <Subject N> back to plain words, and rebuild the
-    alignment line, which is formulaic anyway.
+    For T2VA/I2VA/FL2VA/L2VA the model sometimes still answers in the six Ref2VA sections. Keep its
+    description, map <Subject N> back to plain words, and rebuild the alignment line, which is formulaic anyway.
     """
-    text = re.sub(r"^```\w*\n|\n```$", "", text.strip())
+    text = strip_fence(text)
     keys = "|".join(REF_SECTIONS + BASE_SECTIONS[:1])
     parts = {}
     for m in re.finditer(rf"^\s*({keys})\s*:\s*(.*?)(?=^\s*(?:{keys})\s*:|\Z)", text, flags=re.S | re.M):
@@ -996,9 +1008,9 @@ def rewrite_message(cfg, tagged_text, chosen, task, duration, skill_id, src):
         parts.append(("text", text))
 
     if task == "Ref2VA":
-        system = SYSTEM_REF + Path(cfg["guides"]["ref"]).read_text(encoding="utf-8")
+        system = SYSTEM_REF + Path(GUIDES["ref"]).read_text(encoding="utf-8")
     else:
-        system = SYSTEM_BASE.format(task=task) + Path(cfg["guides"]["base"]).read_text(encoding="utf-8")
+        system = SYSTEM_BASE.format(task=task) + Path(GUIDES["base"]).read_text(encoding="utf-8")
     return system.strip(), parts
 
 
@@ -1008,18 +1020,25 @@ def jpeg_b64(im):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def http_json(url, payload=None, headers=None, timeout=600, retries=2, *, reader=json.load):
-    """JSON request; transient server errors (500/502/503, common on free Gemini/Gemma tiers) are retried."""
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
+def bearer(conf):
+    return {"Authorization": "Bearer " + conf["api_key"]} if conf.get("api_key") else {}
+
+
+def http_json(url, payload=None, headers=None, timeout=600, retries=2, *, reader=json.load, body=None,
+              content_type="application/json"):
+    """POST payload as JSON (or a ready-made body such as multipart), GET when there is neither; read the reply.
+    Transient server errors (500/502/503, common on free Gemini tiers) are retried."""
+    data = body if body is not None else None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET",
-                                 headers={"Content-Type": "application/json", **(headers or {})})
+                                 headers={"Content-Type": content_type, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return reader(r)
     except urllib.error.HTTPError as e:
         if e.code in (500, 502, 503) and retries > 0:
             time.sleep(3)
-            return http_json(url, payload, headers, timeout, retries - 1, reader=reader)
+            return http_json(url, payload, headers, timeout, retries - 1, reader=reader, body=body,
+                             content_type=content_type)
         detail = e.read().decode("utf-8", "replace")
         try:
             parsed = json.loads(detail)
@@ -1037,15 +1056,16 @@ def http_json(url, payload=None, headers=None, timeout=600, retries=2, *, reader
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 
-def rewrite_gemini(gm, rw, system, parts, max_tokens=None):
+def gemini_chat(gm, knobs, system, parts, max_tokens=None):
+    """One Gemini generateContent turn: system text + interleaved text / image parts -> reply text."""
     if not gm.get("api_key"):
         raise ValueError("还没有填 Gemini API 密钥")
     model = (gm.get("model") or "gemini-3.8-flash").strip()
     contents = [{"text": p} if kind == "text" else {"inline_data": {"mime_type": "image/jpeg", "data": jpeg_b64(p)}}
                 for kind, p in parts]
     payload = {"contents": [{"role": "user", "parts": contents}],
-               "generationConfig": {"temperature": float(rw["temperature"]), "topP": float(rw["top_p"]),
-                                    "maxOutputTokens": int(max_tokens or rw["max_length"])}}
+               "generationConfig": {"temperature": float(knobs["temperature"]), "topP": float(knobs["top_p"]),
+                                    "maxOutputTokens": int(max_tokens or knobs["max_length"])}}
     if system:
         payload["system_instruction"] = {"parts": [{"text": system}]}
     out = http_json(f"{GEMINI_BASE}/models/{urllib.parse.quote(model)}:generateContent", payload,
@@ -1056,16 +1076,20 @@ def rewrite_gemini(gm, rw, system, parts, max_tokens=None):
         raise RuntimeError("Gemini 没有返回内容：" + json.dumps(out, ensure_ascii=False)[:400])
 
 
-def openai_url(base):
-    base = (base or "").strip().rstrip("/")
+def openai_base(url):
+    """An OpenAI-compatible base URL (…/v1) from whatever was pasted: the base itself or one of its endpoints."""
+    base = (url or "").strip().rstrip("/")
     if not base:
         raise ValueError("还没有填 OpenAI 兼容接口地址")
-    return base if base.endswith("/chat/completions") else base + "/chat/completions"
+    for suffix in ("/chat/completions", "/images/generations", "/images/edits", "/models"):
+        if base.endswith(suffix):
+            return base[: -len(suffix)]
+    return base
 
 
 def sse_data(response, on_event):
     if response.headers.get_content_type() != "text/event-stream":
-        raise RuntimeError("端点未返回 SSE。请确认端点支持流式传输，或在设置关闭本地 MoE 流式传输。")
+        raise RuntimeError("端点未返回 SSE。请确认端点支持流式传输，或在 ⚙ 设置关闭规划的流式传输。")
     data_lines = []
     for raw_line in response:
         line = raw_line.decode("utf-8").rstrip("\r\n")
@@ -1105,20 +1129,21 @@ def read_chat_stream(response, on_event):
     raise RuntimeError("端点流式传输在收到 [DONE] 前中断。")
 
 
-def rewrite_openai(oa, rw, system, parts, max_tokens=None, *, stream=False, on_event=None, diagnostics=None):
+def openai_chat(oa, knobs, system, parts, max_tokens=None, *, stream=False, on_event=None, diagnostics=None):
+    """One chat-completions turn on an OpenAI-compatible endpoint (optionally streamed) -> reply text."""
     content = [{"type": "text", "text": p} if kind == "text" else
                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + jpeg_b64(p)}} for kind, p in parts]
     messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
     payload = {"model": (oa.get("model") or "").strip() or "default", "messages": messages,
-               "temperature": float(rw["temperature"]), "top_p": float(rw["top_p"]),
-               "max_tokens": int(max_tokens or rw["max_length"])}
-    headers = {"Authorization": "Bearer " + oa["api_key"]} if oa.get("api_key") else {}
+               "temperature": float(knobs["temperature"]), "top_p": float(knobs["top_p"]),
+               "max_tokens": int(max_tokens or knobs["max_length"])}
+    headers = bearer(oa)
     reader = json.load
     if stream:
         payload["stream"] = True
         headers["Accept"] = "text/event-stream"
         reader = lambda response: read_chat_stream(response, on_event)
-    out = http_json(openai_url(oa.get("base_url")), payload, headers, reader=reader)
+    out = http_json(openai_base(oa.get("base_url")) + "/chat/completions", payload, headers, reader=reader)
     try:
         choice = out["choices"][0]
         message = choice["message"]
@@ -1135,81 +1160,56 @@ def rewrite_openai(oa, rw, system, parts, max_tokens=None, *, stream=False, on_e
     return "" if diagnostics is not None and text.startswith("<think>") else text
 
 
-def read_lmstudio_stream(response, on_event):
-    for data in sse_data(response, on_event):
-        event = json.loads(data)
-        if event.get("type") == "error":
-            raise RuntimeError("LM Studio 流式传输错误：" + str(event["error"].get("message", ""))[:300])
-        if event.get("type") == "chat.end":
-            return event["result"]
-    raise RuntimeError("LM Studio 流式传输在收到 chat.end 前中断。")
-
-
-def lmstudio_plan(oa, rw, system, parts, max_tokens, *, stream=False, on_event=None, diagnostics=None):
-    # Keep the configured origin (and any reverse-proxy prefix) for the native endpoint.
-    base = (oa.get("base_url") or "").strip().rstrip("/")
-    if not base:
-        raise ValueError("还没有填 LM Studio 端点地址")
-    for suffix in ("/api/v1/chat", "/v1/chat/completions", "/api/v1", "/v1", "/chat/completions"):
-        if base.endswith(suffix):
-            base = base.removesuffix(suffix)
-            break
-    model = (oa.get("model") or "").strip()
-    if not model:
-        raise ValueError("请填写 LM Studio 规划模型 ID")
-    inputs = [{"type": "text", "content": p} if kind == "text" else
-              {"type": "image", "data_url": "data:image/jpeg;base64," + jpeg_b64(p)} for kind, p in parts]
-    payload = {"model": model, "input": inputs, "system_prompt": system,
-               "temperature": float(rw["temperature"]), "top_p": float(rw["top_p"]),
-               "max_output_tokens": max_tokens, "reasoning": "off", "store": False, "stream": stream}
-    headers = {"Authorization": "Bearer " + oa["api_key"]} if oa.get("api_key") else {}
-    reader = json.load
-    if stream:
-        headers["Accept"] = "text/event-stream"
-        reader = lambda response: read_lmstudio_stream(response, on_event)
-    out = http_json(base + "/api/v1/chat", payload, headers, reader=reader)
-    stats = out.get("stats") or {}
-    if diagnostics is not None:
-        diagnostics.update(max_tokens=max_tokens, reasoning=bool(stats.get("reasoning_output_tokens")),
-                           finish_reason="length" if (stats.get("total_output_tokens") or 0) >= max_tokens else None)
-    return "".join(item["content"] for item in out["output"] if item.get("type") == "message").strip()
+def strip_fence(text):
+    return re.sub(r"^```\w*\n|\n```$", "", (text or "").strip())
 
 
 def rewrite(cfg, req):
-    if req.get("mode") == "dh":  # 🗣 数字人 rewrites like 🧸 参考 with the photo as @图片1
-        req = dh_as_ref(req, dh_photo(req))
-    tagged, chosen, task, src = collect(cfg, req, req["prompt"])
+    if req.get("mode") == "image":
+        raise ValueError("生图会把描述直接交给生图 API，不需要改写")
     duration = float(req["seconds"])
+    if req.get("mode") == "dh":  # 🗣 数字人 rewrites like 🧸 参考 with the photo as @图片1, at its clamped length
+        req = dh_as_ref(req, dh_photo(req))
+        duration = dh_seconds(req)
+    tagged, chosen, task, src = collect(cfg, req, req["prompt"])
     system, parts = rewrite_message(cfg, tagged, chosen, task, duration, req.get("skill"), src)
     rw = cfg["rewriter"]
     provider = rw.get("provider", "gemini")
-    t0 = time.time()
-    if provider == "gemini":
-        text = rewrite_gemini(rw["gemini"], rw, system, parts)
-    elif provider == "openai":
-        text = rewrite_openai(rw["openai"], rw, system, parts)
-    else:
+    if provider not in PROVIDERS:
         raise ValueError("提示词改写只支持 Gemini 或 OpenAI 兼容端点，请到 ⚙ 设置选择")
-    text = re.sub(r"^```\w*\n|\n```$", "", text.strip())
+    t0 = time.time()
+    text = strip_fence((gemini_chat if provider == "gemini" else openai_chat)(rw[provider], rw, system, parts))
     if task != "Ref2VA":
         text = normalize_base(text, task, duration)
     used = round(time.time() - t0, 1)
-    with lock:
-        stats = load_json(STATS_PATH, DEFAULT_STATS)
-        stats["rewrite"] = round(stats["rewrite"] * 0.6 + used * 0.4, 1)
-        save_json(STATS_PATH, stats)
-    return {"prompt": text, "seconds_used": used, "task": task, "provider": provider}
+    update_stats({"rewrite": used}, digits=1)
+    return {"prompt": text, "seconds_used": used, "task": task}
 
 
-def test_model_endpoint(cfg, body, section):
-    """Settings' 验证 button: a tiny POST to the chosen endpoint, plus its model list when it offers one.
+def list_models(conf, provider, *, pictures=False):
+    """Model ids the endpoint offers: chat models, or image models when pictures=True."""
+    if provider == "gemini":
+        if not conf.get("api_key"):
+            raise ValueError("还没有填 Gemini API 密钥")
+        listed = http_json(f"{GEMINI_BASE}/models?pageSize=200", headers={"x-goog-api-key": conf["api_key"]},
+                           timeout=30).get("models", [])
+        if pictures:
+            return [m["name"].split("/", 1)[-1] for m in listed if "image" in m["name"] or "banana" in m["name"]]
+        return [m["name"].split("/", 1)[-1] for m in listed
+                if "generateContent" in m.get("supportedGenerationMethods", []) and "gemini" in m["name"]]
+    ids = [m["id"] for m in http_json(openai_base(conf.get("base_url")) + "/models", headers=bearer(conf),
+                                      timeout=20).get("data", [])]
+    return [i for i in ids if "image" in i or "dall" in i] if pictures else ids
 
-    An empty api_key in the form means "keep the stored key" (the browser never receives stored keys).
-    """
-    provider = body.get("provider")
-    if provider not in ("gemini", "openai"):
+
+def test_model_endpoint(cfg, body):
+    """Settings' 🔍 验证 for one section (rewriter / agent / image): a tiny request to the chosen endpoint plus
+    its model list. Pictures only list the models: a test picture would cost money.
+    An empty api_key in the form means "keep the stored key" (the browser never receives stored keys)."""
+    section, provider = body.get("section"), body.get("provider")
+    if section not in ("rewriter", "agent", "image") or provider not in PROVIDERS:
         raise ValueError("请选择要验证的端点")
-    conf = model_endpoint(cfg, section, provider)
+    conf = dict(cfg[section][provider])
     draft = body.get("conf") or {}
     for field in ("model", "base_url"):
         if field in draft:
@@ -1217,43 +1217,24 @@ def test_model_endpoint(cfg, body, section):
     key = draft.get("api_key", "")
     if key:
         conf["api_key"] = "" if key == "__CLEAR__" else key
-    rw = dict(cfg["rewriter"], temperature=0.2, top_p=0.9)
-    ping = [("text", "Reply with the single word OK.")]
     t0 = time.time()
-    models = []
-    if section == "image":  # a test picture would cost money: listing the models proves the address and key
+    reply = "OK"
+    if section != "image":
+        knobs = dict(cfg["rewriter"], temperature=0.2, top_p=0.9)
+        ping = [("text", "Reply with the single word OK.")]
         if provider == "gemini":
-            if not conf.get("api_key"):
-                raise ValueError("还没有填 Gemini API 密钥")
-            listed = http_json(f"{GEMINI_BASE}/models?pageSize=200", headers={"x-goog-api-key": conf["api_key"]}, timeout=30)
-            models = [m["name"].split("/", 1)[-1] for m in listed.get("models", [])
-                      if "image" in m["name"] or "banana" in m["name"]]
+            reply = gemini_chat(conf, knobs, "", ping, max_tokens=512)
         else:
-            headers = {"Authorization": "Bearer " + conf["api_key"]} if conf.get("api_key") else {}
-            listed = http_json(openai_images_base(conf) + "/models", headers=headers, timeout=20).get("data", [])
-            models = [m["id"] for m in listed if "image" in m["id"] or "dall" in m["id"]]
-        return {"ok": True, "reply": "OK", "ms": int((time.time() - t0) * 1000), "models": models}
-    if provider == "gemini":
-        reply = rewrite_gemini(conf, rw, "", ping, max_tokens=512)
-        try:
-            listed = http_json(f"{GEMINI_BASE}/models?pageSize=200", headers={"x-goog-api-key": conf["api_key"]}, timeout=30)
-            models = [m["name"].split("/", 1)[-1] for m in listed.get("models", [])
-                      if "generateContent" in m.get("supportedGenerationMethods", []) and "gemini" in m["name"]]
-        except Exception:
-            pass
-    else:
-        stream = section == "agent" and body.get("stream", cfg["agent"]["stream"])
-        native = section == "agent" and body.get("lmstudio_no_thinking", cfg["agent"]["lmstudio_no_thinking"])
-        complete = lmstudio_plan if native else rewrite_openai
-        reply = complete(conf, rw, "", ping, max_tokens=512, stream=stream)
-        try:
-            base = openai_url(conf.get("base_url")).rsplit("/chat/completions", 1)[0]
-            headers = {"Authorization": "Bearer " + conf["api_key"]} if conf.get("api_key") else {}
-            models = [m["id"] for m in http_json(base + "/models", headers=headers, timeout=20).get("data", [])]
-        except Exception:
-            pass
-    if section == "agent" and not reply:
-        raise RuntimeError("模型没有返回正文。请检查模型的思考设置。")
+            stream = section == "agent" and body.get("stream", cfg["agent"]["stream"])
+            reply = openai_chat(conf, knobs, "", ping, max_tokens=512, stream=stream)
+        if not reply:
+            raise RuntimeError("模型没有返回正文。请检查模型的思考设置。")
+    try:
+        models = list_models(conf, provider, pictures=section == "image")
+    except Exception:
+        if section == "image":  # for pictures the list is the whole test
+            raise
+        models = []
     return {"ok": True, "reply": reply[:80], "ms": int((time.time() - t0) * 1000), "models": models}
 
 
@@ -1321,9 +1302,9 @@ def bypass(wf, node_id, port="model"):
 
 def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
     wf = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
-    # preview-only nodes are not needed behind a web frontend
-    if "329" in wf:
-        bypass(wf, "329")
+    # nodes only the ComfyUI canvas needs: the preview pass-through is rewired around, the rest dropped
+    if N_PREVIEW in wf:
+        bypass(wf, N_PREVIEW)
     for node_id in PREVIEW_ONLY:
         wf.pop(node_id, None)
     width, height = size
@@ -1368,8 +1349,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
     wf[N_SECONDS]["inputs"]["value"] = float(req["seconds"])
     total, low = cfg["steps"]["fast" if req.get("fast", True) else "normal"]
     wf[N_SCHED]["inputs"]["steps"], wf[N_SAMPLER]["inputs"]["transition_step"] = int(total), int(low)
-    seed = req.get("seed")
-    wf[N_SAMPLER]["inputs"]["seed"] = int(seed) if seed not in (None, "", -1) else random.randint(0, 2**48)
+    wf[N_SAMPLER]["inputs"]["seed"] = pick_seed(req.get("seed"))
 
     images, audio = [N_DECODE, 0], [N_ADECODE, 0]
     if src_job:  # pin the source tail into the head of the clip, then cut the pinned frames off again
@@ -1466,7 +1446,7 @@ DH_MEGAPIXELS = {"480P": 0.4, "720P": 0.9, "1080P": 2.0}
 
 
 def dh_photo(req):
-    index = {i["id"]: i for i in library_index()}
+    index = library_by_id()
     photos = [index[t["id"]] for t in req.get("tray", []) if index.get(t["id"], {}).get("kind") == "image"]
     if not photos:
         raise ValueError("数字人模式需要一张人物照：在素材库按“＋参考”加入")
@@ -1481,11 +1461,15 @@ def dh_as_ref(req, photo):
     return dict(req, mode="ref", prompt=text, tray=[{"id": photo["id"]}])
 
 
+def dh_seconds(req):
+    return max(5, min(15, int(float(req.get("seconds", 10)))))
+
+
 def generate_dh(cfg, req):
     if not req.get("prompt", "").strip():
         raise ValueError("请先写台词或描述")
     photo = dh_photo(req)
-    seconds = max(5, min(15, int(float(req.get("seconds", 10)))))
+    seconds = dh_seconds(req)
     ref = dh_as_ref(req, photo)
     tagged, chosen, task, _ = collect(cfg, ref, ref["prompt"])
     final_text = req.get("final_prompt") or raw_prompt(tagged, task, seconds, chosen, None)
@@ -1493,20 +1477,18 @@ def generate_dh(cfg, req):
     megapixels = DH_MEGAPIXELS[resolution]
     pw, ph = photo.get("width") or 1, photo.get("height") or 1
     scale = (megapixels * 1_000_000 / (pw * ph)) ** 0.5
-    seed = req.get("seed")
-    seed = int(seed) if seed not in (None, "", -1) else random.randint(0, 2**48)
+    seed = pick_seed(req.get("seed"))
     wf = json.loads(DH_TEMPLATE.read_text(encoding="utf-8"))
     wf[DH_PROMPT]["inputs"]["prompt"] = final_text
     wf[DH_IMAGE]["inputs"]["image"] = photo["comfy_name"]
     wf[DH_SECONDS]["inputs"]["value"] = seconds
     wf[DH_SCALE]["inputs"]["megapixels"] = megapixels
     wf[N_SAMPLER]["inputs"]["seed"] = seed
-    job = {"id": uuid.uuid4().hex[:12], "created": time.time(), "status": "queued", "mode": "dh", "task": "DH",
+    job = {"id": queue_prompt(cfg, wf), "created": time.time(), "status": "queued", "mode": "dh", "task": "DH",
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": "auto",
            "resolution": resolution, "width": round32(pw * scale), "height": round32(ph * scale), "seconds": seconds,
            "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}], "fast": True,
            "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "transition_step": 0}
-    job["id"] = queue_prompt(cfg, wf)
     save_job(job)
     return job
 
@@ -1525,7 +1507,7 @@ IMAGE_REF_SIDE = 2048  # long side a reference picture is shrunk to before uploa
 def image_refs(req, text):
     """Reference pictures for the image API, in order, and the prompt with @图片N turned into plain words
     ("第 N 张图" / "image N"). Without any @ mention every tray picture is sent, in order."""
-    index = {i["id"]: i for i in library_index()}
+    index = library_by_id()
     tray = [t for t in req.get("tray", []) if index.get(t["id"], {}).get("kind") == "image"]
     if MENTION_RE.search(text):
         tagged, chosen = resolve_mentions(text, tray)
@@ -1557,12 +1539,9 @@ def image_aspect(aspect, refs):
 
 def ref_image(item, fmt):
     """A library picture as upload bytes: EXIF-rotated, RGB, long side at most IMAGE_REF_SIDE."""
-    with Image.open(media_path(item)) as im:
-        im = ImageOps.exif_transpose(im).convert("RGB")
-        im.thumbnail((IMAGE_REF_SIDE, IMAGE_REF_SIDE))
-        buf = io.BytesIO()
-        im.save(buf, format=fmt, **({"quality": 92} if fmt == "JPEG" else {}))
-        return buf.getvalue()
+    buf = io.BytesIO()
+    open_rgb(media_path(item), IMAGE_REF_SIDE).save(buf, format=fmt, **({"quality": 92} if fmt == "JPEG" else {}))
+    return buf.getvalue()
 
 
 def find_b64_images(node, out):
@@ -1584,10 +1563,10 @@ def find_b64_images(node, out):
 
 def gemini_image(conf, prompt, refs, aspect, size):
     if not conf.get("api_key"):
-        raise ValueError("还没有填 Gemini 生图 API 密钥（⚙ 设定）")
+        raise ValueError("还没有填 Gemini 生图 API 密钥（⚙ 设置）")
     model = (conf.get("model") or "").strip()
     if not model:
-        raise ValueError("还没有填 Gemini 生图模型（⚙ 设定）")
+        raise ValueError("还没有填 Gemini 生图模型（⚙ 设置）")
     blocks = [{"type": "text", "text": prompt}]
     blocks += [{"type": "image", "mime_type": "image/jpeg", "data": base64.b64encode(ref_image(r, "JPEG")).decode()}
                for r in refs]
@@ -1606,16 +1585,6 @@ def gemini_image(conf, prompt, refs, aspect, size):
                         if isinstance(b, dict) and b.get("type") == "text")
         raise RuntimeError("Gemini 没有返回图片" + (f"：{said.strip()[:300]}" if said.strip() else ""))
     return base64.b64decode(found[-1])
-
-
-def openai_images_base(conf):
-    base = (conf.get("base_url") or "").strip().rstrip("/")
-    if not base:
-        raise ValueError("还没有填 OpenAI 兼容生图接口地址（⚙ 设定）")
-    for suffix in ("/chat/completions", "/images/generations", "/images/edits"):
-        if base.endswith(suffix):
-            return base[: -len(suffix)]
-    return base
 
 
 def openai_size(aspect):
@@ -1640,41 +1609,23 @@ def multipart(fields, files):
     return out.getvalue(), "multipart/form-data; boundary=" + boundary
 
 
-def http_form(url, body, content_type, headers, timeout=300):
-    """POST a ready-made body (multipart) and read a JSON reply, with http_json's error messages."""
-    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": content_type, **headers})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")
-        try:
-            err = json.loads(detail).get("error", detail)
-            detail = err.get("message", err) if isinstance(err, dict) else err
-        except (ValueError, AttributeError):
-            pass
-        raise RuntimeError(f"HTTP {e.code}：{str(detail)[:600]}")
-    except urllib.error.URLError as e:
-        raise RuntimeError(f"连不上端点：{e.reason}")
-
-
 def openai_image(conf, prompt, refs, aspect, size):
     """OpenAI-compatible Images API: /images/generations without references, /images/edits (image[]) with them."""
     model = (conf.get("model") or "").strip()
     if not model:
-        raise ValueError("还没有填 OpenAI 兼容生图模型（⚙ 设定）")
-    base = openai_images_base(conf)
-    headers = {"Authorization": "Bearer " + conf["api_key"]} if conf.get("api_key") else {}
+        raise ValueError("还没有填 OpenAI 兼容生图模型（⚙ 设置）")
+    base = openai_base(conf.get("base_url"))
 
     def call(with_size):
         fields = {"model": model, "prompt": prompt, "n": 1}
         if with_size:
             fields["size"] = openai_size(aspect)
         if not refs:
-            return http_json(base + "/images/generations", fields, headers, timeout=300, retries=0)
+            return http_json(base + "/images/generations", fields, bearer(conf), timeout=300, retries=0)
         files = [("image[]", f"ref{i}.png", ref_image(r, "PNG"), "image/png") for i, r in enumerate(refs, 1)]
         body, ctype = multipart([(k, str(v)) for k, v in fields.items()], files)
-        return http_form(base + "/images/edits", body, ctype, headers)
+        return http_json(base + "/images/edits", headers=bearer(conf), timeout=300, retries=0, body=body,
+                         content_type=ctype)
     try:
         reply = call(True)
     except RuntimeError as e:
@@ -1692,10 +1643,10 @@ def openai_image(conf, prompt, refs, aspect, size):
 
 def generate_image(cfg, req):
     if not req.get("prompt", "").strip():
-        raise ValueError("请先写一段描述喔")
+        raise ValueError("请先写一段描述")
     provider = cfg["image"].get("provider", "gemini")
-    if provider not in ("gemini", "openai"):
-        raise ValueError("生图只支持 Gemini 或 OpenAI 兼容接口，请到 ⚙ 设定选择")
+    if provider not in PROVIDERS:
+        raise ValueError("生图只支持 Gemini 或 OpenAI 兼容接口，请到 ⚙ 设置选择")
     conf = dict(cfg["image"][provider])
     tagged, refs = image_refs(req, req["prompt"])
     final_text = req.get("final_prompt") or tagged
@@ -1707,10 +1658,7 @@ def generate_image(cfg, req):
            "aspect": req.get("aspect", "auto"), "image_size": size, "tray": req.get("tray", []),
            "refs": [r["comfy_name"] for r in refs], "provider": provider, "model": conf.get("model", "")}
     IMAGE_ACTIVE.add(job["id"])  # before the job is visible, so a refresh never takes it for an orphan
-    with lock:
-        jobs = load_json(JOBS_PATH, [])
-        jobs.insert(0, job)
-        save_json(JOBS_PATH, jobs)
+    save_job(job)
     threading.Thread(target=image_worker, args=(job["id"], provider, conf, final_text, refs, aspect, size),
                      daemon=True).start()
     return job
@@ -1725,17 +1673,12 @@ def image_worker(job_id, provider, conf, prompt, refs, aspect, size):
         with Image.open(io.BytesIO(data)) as im:
             im.save(OUTPUTS / name, format="PNG")
             width, height = im.size
-        update = {"status": "done", "image_file": name, "width": width, "height": height, "finished": time.time()}
-        learn_image(time.time() - t0)
+        update_job(job_id, status="done", image_file=name, width=width, height=height, finished=time.time())
+        update_stats({"img_api": time.time() - t0}, digits=1)
     except Exception as e:
-        update = {"status": "error", "error": str(e)[:600], "finished": time.time()}
-    with lock:
-        jobs = load_json(JOBS_PATH, [])
-        for j in jobs:
-            if j["id"] == job_id:
-                j.update(update)
-        save_json(JOBS_PATH, jobs)
-    IMAGE_ACTIVE.discard(job_id)
+        update_job(job_id, status="error", error=str(e)[:600], finished=time.time())
+    finally:
+        IMAGE_ACTIVE.discard(job_id)
 
 
 def image_estimate(job, stats):
@@ -1745,36 +1688,17 @@ def image_estimate(job, stats):
     return "draw", max(1, min(95, int(100 * elapsed / avg))), max(2.0, avg - elapsed)
 
 
-def learn_image(seconds):
-    with lock:
-        stats = load_json(STATS_PATH, DEFAULT_STATS)
-        stats["img_api"] = round(stats.get("img_api", seconds) * 0.6 + seconds * 0.4, 1)
-        save_json(STATS_PATH, stats)
-
-
 def saved_video(entry):
-    """The video our SaveVideo node wrote.
-
-    LoadVideo also reports its input file as a UI output (type "input"), so only files of
-    type "output" count, and the save node ("sv"; "364" for H3 Studio's VHS jobs) is preferred.
-    """
+    """The video our SaveVideo node ("sv") wrote. LoadVideo also reports its input file as a UI output
+    (type "input"), so only files of type "output" count."""
     outputs = entry.get("outputs", {})
-    ordered = [outputs[k] for k in ("sv", "364") if k in outputs] + list(outputs.values())
+    ordered = ([outputs["sv"]] if "sv" in outputs else []) + list(outputs.values())
     for node_out in ordered:
-        for key in ("images", "gifs", "videos", "video"):
+        for key in ("images", "videos", "video"):
             for f in node_out.get(key, []) or []:
                 if (isinstance(f, dict) and f.get("type", "output") == "output"
                         and str(f.get("filename", "")).lower().endswith((".mp4", ".webm", ".mkv", ".mov"))):
                     return f
-    return None
-
-
-def local_comfy_video(video):
-    """The Colab notebook configures ComfyUI to write directly into DATA/output."""
-    root = DATA / "output"
-    path = (root / video.get("subfolder", "") / video["filename"]).resolve()
-    if root.resolve() in path.parents and path.is_file():
-        return path
     return None
 
 
@@ -1786,7 +1710,7 @@ def finish_extend(cfg, job):
     part = OUTPUTS / f"{job['id']}_part.mp4"
     full_src = OUTPUTS / f"{job['id']}_src.mp4"
     temporary = OUTPUTS / f"{job['id']}_joining.mp4"
-    local = local_comfy_video(job["video"])
+    local = local_comfy_file(job["video"])
     try:
         if not local:
             comfy_download(cfg, job["video"], part)
@@ -1877,13 +1801,9 @@ def join_worker(cfg, job):
         update = {"status": "done", "full_video": finish_extend(cfg, job)}
     except Exception as e:
         update = {"status": "done", "join_error": f"接回原片失败：{e}"}
-    with REFRESH_LOCK, lock:
+    with REFRESH_LOCK:
         JOINING_JOBS.discard(job["id"])
-        jobs = load_json(JOBS_PATH, [])
-        for j in jobs:
-            if j["id"] == job["id"]:
-                j.update(update)
-        save_json(JOBS_PATH, jobs)
+        update_job(job["id"], **update)
 
 
 # ---------------------------------------------------------------- 🤖 短片 Agent
@@ -1895,7 +1815,7 @@ def join_worker(cfg, job):
 
 AGENT_PATH = DATA / "agent_runs.json"
 AGENT_CPS = 4.0  # spoken characters per second a segment can carry
-AGENT_SYSTEM = """你是短片导演。使用者给你几张参考图（标签：{labels}）和一句指示，你要规划一支 {total} 秒的短片，
+AGENT_SYSTEM = """你是短片导演。用户给你几张参考图（标签：{labels}）和一句指示，你要规划一支 {total} 秒的短片，
 分成 {n} 段；每段是一次视频生成（4 到 15 秒），段与段会直接接在一起播放。
 
 只输出一个 JSON 对象，不要任何说明：
@@ -1917,9 +1837,9 @@ AGENT_SYSTEM = """你是短片导演。使用者给你几张参考图（标签�
 - refs 只能用上面列出的标签；角色出现在哪一段，那一段的 refs 就要有他的图。
 - 所有段的 seconds 加起来必须等于 {total}。
 - 写看得见、拍得出来的东西，不写心理活动。"""
-AGENT_REVISE = """下面是目前这支短片的规划 JSON。使用者想修改：{message}
+AGENT_REVISE = """下面是目前这支短片的规划 JSON。用户想修改：{message}
 
-只改使用者要求的部分，其他段落一字不动；输出修改后的完整 JSON（同样格式、同样的总秒数 {total}）。
+只改用户要求的部分，其他段落一字不动；输出修改后的完整 JSON（同样格式、同样的总秒数 {total}）。
 
 目前的规划：
 {plan}"""
@@ -1953,12 +1873,12 @@ def agent_runs_status():
 def agent_update(run_id, **fields):
     with AGENT_LOCK:
         runs = agent_runs()
-        for r in runs:
-            if r["id"] == run_id:
-                r.update(fields)
-                run = dict(r)
+        run = next((r for r in runs if r["id"] == run_id), None)
+        if run is None:
+            raise ValueError("找不到这支短片")
+        run.update(fields)
         save_json(AGENT_PATH, runs)
-    return run
+    return dict(run)
 
 
 def agent_log(run_id, text):
@@ -1975,10 +1895,9 @@ def agent_chat(cfg, system, parts, *, on_event=None, diagnostics=None):
     max_tokens = int(ag.get("max_tokens", DEFAULT_CONFIG["agent"]["max_tokens"]))
     knobs = {"temperature": float(ag["temperature"]), "top_p": 0.9, "max_length": max_tokens}
     if ag.get("provider") == "gemini":
-        return rewrite_gemini(model_endpoint(cfg, "agent", "gemini"), knobs, system, parts, max_tokens=8192)
-    complete = lmstudio_plan if ag.get("lmstudio_no_thinking") else rewrite_openai
-    return complete(ag["openai"], knobs, system, parts, max_tokens=max_tokens,
-                    stream=ag.get("stream", False), on_event=on_event, diagnostics=diagnostics)
+        return gemini_chat(ag["gemini"], knobs, system, parts, max_tokens=max_tokens)
+    return openai_chat(ag["openai"], knobs, system, parts, max_tokens=max_tokens,
+                       stream=ag.get("stream", False), on_event=on_event, diagnostics=diagnostics)
 
 
 def parse_contract(text):
@@ -1986,7 +1905,7 @@ def parse_contract(text):
         return None, "模型没有返回规划正文"
     m = re.search(r"\{.*\}", text, flags=re.S)
     if not m:
-        return None, "正文缺少完整的 JSON 物件"
+        return None, "正文缺少完整的 JSON 对象"
     try:
         return json.loads(m.group(0)), None
     except json.JSONDecodeError as first:
@@ -2059,10 +1978,7 @@ def agent_plan(cfg, run, revise=None, *, on_event=None):
     system = AGENT_SYSTEM.format(labels="、".join(labels) or "（没有参考图）", total=total, n=n)
     parts = []
     for label, aid in zip(labels, run["images"]):
-        with Image.open(media_path(asset(aid))) as im:
-            im = ImageOps.exif_transpose(im).convert("RGB")
-            im.thumbnail((512, 512))
-            parts += [("text", f"{label}："), ("image", im)]
+        parts += [("text", f"{label}："), ("image", open_rgb(media_path(asset(aid)), 512))]
     if revise:
         parts.append(("text", AGENT_REVISE.format(message=revise, total=total,
                                                   plan=json.dumps(run["plan"], ensure_ascii=False, indent=1))))
@@ -2136,7 +2052,7 @@ def agent_saved_video(job):
         for path in sorted((DATA / "output").glob(f"{prefix}_?????_.mp4"), reverse=True):
             candidates.append({"filename": path.name, "subfolder": "H3Toybox", "type": "output"})
     for video in candidates:
-        path = local_comfy_video(video)
+        path = local_comfy_file(video)
         if path and agent_video_complete(path, job["seconds"]):
             return video
     return None
@@ -2198,7 +2114,7 @@ def recover_agent_job(cfg, job):
                             break
             if not video:
                 if (job["status"] == "done" and job.get("video") and not job.get("extend")
-                        and not local_comfy_video(job["video"])):
+                        and not local_comfy_file(job["video"])):
                     return job  # A desktop ComfyUI can still serve a completed file after clearing history.
                 job.update(status="error", error="这个 ComfyUI 工作已无法接回。")
                 save_job(job)
@@ -2301,8 +2217,7 @@ def agent_worker(cfg, run_id, revise=None, *, resume=False):
             job = None
             item = None
             if old_job:
-                item = next((i for i in library_index() if i.get("from_job") == old_job["id"]
-                             and (LIBRARY / i["file"]).is_file()), None)
+                item = asset_from_job(old_job["id"])
                 job = old_job if item else recover_agent_job(cfg, old_job)
             if job and not item:
                 checkpoint.update(status="generating", job=job["id"])
@@ -2409,9 +2324,50 @@ def agent_resume(cfg, b):
         return launch_agent(cfg, run["id"], "generating", resume=True)
 
 
+def generate_any(cfg, req):
+    mode = req.get("mode")
+    if mode == "image":
+        return generate_image(cfg, req)
+    if mode == "dh":
+        return generate_dh(cfg, req)
+    return generate(cfg, req)
+
+
+def agent_stop(run_id):
+    with AGENT_LOCK:
+        if run_id in AGENT_ACTIVE:
+            AGENT_CANCEL.add(run_id)
+
+
+def delete_job(job_id):
+    with lock:
+        save_json(JOBS_PATH, [j for j in load_json(JOBS_PATH, []) if j["id"] != job_id])
+
+
+def config_payload(cfg):
+    """Everything the page needs at start: settings (without keys), directors, size options, LoRA nodes."""
+    wf = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
+    loras = [{"id": k, "name": v["inputs"]["lora_name"], "strength": v["inputs"]["strength_model"]}
+             for k, v in wf.items() if v["class_type"] == "LoraLoaderModelOnly"]
+    return {"config": public_config(cfg), "skills": load_skills(cfg), "aspects": list(ASPECTS),
+            "image_sizes": list(IMAGE_SIZES), "lora_nodes": loras,
+            "rewrite_seconds": load_json(STATS_PATH, DEFAULT_STATS)["rewrite"]}
+
+
+def comfy_status(cfg):
+    comfy(cfg, "/system_stats", timeout=5)
+    return {"ok": True}
+
+
+def ok(_=None):
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- HTTP
 
 class Handler(BaseHTTPRequestHandler):
+    FILES = {"/static/": STATIC, "/library/": LIBRARY, "/outputs/": OUTPUTS}
+
     def log_message(self, fmt, *args):
         pass
 
@@ -2424,15 +2380,30 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def send_file(self, path):
-        if not path.is_file():
+        if not path or not path.is_file():
             return self.send_error(404)
-        data = path.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or "application/octet-stream")
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(path.stat().st_size))
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
-        self.wfile.write(data)
+        with open(path, "rb") as f:
+            shutil.copyfileobj(f, self.wfile)
+
+    def send_comfy_file(self, cfg, query):
+        """A ComfyUI output (/api/view): from disk when it is there, otherwise proxied from ComfyUI's /view."""
+        params = dict(urllib.parse.parse_qsl(query))
+        local = local_comfy_file(params) if params.get("filename") else None
+        if local:
+            return self.send_file(local)
+        url = cfg["comfy_url"].rstrip("/") + "/view?" + urllib.parse.urlencode(params)
+        with urllib.request.urlopen(url, timeout=120) as r:
+            self.send_response(200)
+            self.send_header("Content-Type", r.headers.get("Content-Type", "video/mp4"))
+            if r.headers.get("Content-Length"):
+                self.send_header("Content-Length", r.headers["Content-Length"])
+            self.end_headers()
+            shutil.copyfileobj(r, self.wfile)
 
     def body_json(self):
         return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -2440,43 +2411,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         cfg = load_config()
+        routes = {
+            "/api/folders": lambda: load_json(FOLDERS_PATH, []),
+            "/api/library": library_index,
+            "/api/jobs": lambda: refresh_jobs(cfg),
+            "/api/agent/runs": agent_runs_status,
+            "/api/config": lambda: config_payload(cfg),
+            "/api/comfy_status": lambda: comfy_status(cfg),
+        }
         try:
             if url.path == "/":
                 return self.send_file(STATIC / "index.html")
-            if url.path.startswith("/static/"):
-                return self.send_file(safe_child(STATIC, url.path[len("/static/"):]))
-            if url.path.startswith("/library/"):
-                return self.send_file(safe_child(LIBRARY, url.path[len("/library/"):]))
-            if url.path.startswith("/outputs/"):
-                return self.send_file(safe_child(OUTPUTS, url.path[len("/outputs/"):]))
-            if url.path == "/api/folders":
-                return self.send_json(load_json(FOLDERS_PATH, []))
-            if url.path == "/api/library":
-                return self.send_json(library_index())
-            if url.path == "/api/jobs":
-                return self.send_json(refresh_jobs(cfg))
-            if url.path == "/api/agent/runs":
-                return self.send_json(agent_runs_status())
-            if url.path == "/api/config":
-                wf = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
-                loras = [{"id": k, "name": v["inputs"]["lora_name"], "strength": v["inputs"]["strength_model"]}
-                         for k, v in wf.items() if v["class_type"] == "LoraLoaderModelOnly"]
-                stats = load_json(STATS_PATH, DEFAULT_STATS)
-                return self.send_json({"config": public_config(cfg), "skills": load_skills(cfg), "aspects": list(ASPECTS), "image_sizes": list(IMAGE_SIZES),
-                                       "lora_nodes": loras, "rewrite_seconds": stats["rewrite"]})
-            if url.path == "/api/comfy_status":
-                comfy(cfg, "/system_stats", timeout=5)
-                return self.send_json({"ok": True})
+            for prefix, base in self.FILES.items():
+                if url.path.startswith(prefix):
+                    return self.send_file(safe_child(base, url.path[len(prefix):]))
             if url.path == "/api/view":
-                q = urllib.parse.urlencode(dict(urllib.parse.parse_qsl(url.query)))
-                with urllib.request.urlopen(cfg["comfy_url"].rstrip("/") + "/view?" + q) as r:
-                    data = r.read()
-                    ctype = r.headers.get("Content-Type", "video/mp4")
-                self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                return self.wfile.write(data)
+                return self.send_comfy_file(cfg, url.query)
+            if url.path in routes:
+                return self.send_json(routes[url.path]())
             self.send_error(404)
         except Exception as e:
             self.send_json({"error": str(e)}, 500)
@@ -2485,60 +2437,30 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         cfg = load_config()
         try:
-            if url.path == "/api/upload":
+            if url.path == "/api/upload":  # raw file body, name and folder in headers
                 name = urllib.parse.unquote(self.headers.get("X-Filename", "upload"))
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 folder = urllib.parse.unquote(self.headers.get("X-Folder", "")) or None
                 return self.send_json(add_asset(cfg, name, body, folder))
-            if url.path == "/api/library/delete":
-                delete_asset(cfg, self.body_json()["id"])
-                return self.send_json({"ok": True})
-            if url.path == "/api/library/from_job":
-                b = self.body_json()
-                return self.send_json(add_output_to_library(cfg, b["id"], b.get("folder")))
-            if url.path == "/api/folders":
-                return self.send_json(folder_action(self.body_json()))
-            if url.path == "/api/library/move":
-                b = self.body_json()
-                return self.send_json(move_assets(b["ids"], b.get("folder")))
-            if url.path == "/api/rewriter/test":
-                return self.send_json(test_model_endpoint(cfg, self.body_json(), "rewriter"))
-            if url.path == "/api/agent/test":
-                return self.send_json(test_model_endpoint(cfg, self.body_json(), "agent"))
-            if url.path == "/api/image/test":
-                return self.send_json(test_model_endpoint(cfg, self.body_json(), "image"))
-            if url.path == "/api/rewrite":
-                b = self.body_json()
-                if b.get("mode") == "image":
-                    raise ValueError("生图会把描述直接交给生图 API，不需要改写")
-                return self.send_json(rewrite(cfg, b))
-            if url.path == "/api/generate":
-                b = self.body_json()
-                mode = b.get("mode")
-                job = generate_image(cfg, b) if mode == "image" else generate_dh(cfg, b) if mode == "dh" else generate(cfg, b)
-                return self.send_json(job)
-            if url.path == "/api/agent/start":
-                return self.send_json(agent_start(cfg, self.body_json()))
-            if url.path == "/api/agent/revise":
-                return self.send_json(agent_revise(cfg, self.body_json()))
-            if url.path == "/api/agent/resume":
-                return self.send_json(agent_resume(cfg, self.body_json()))
-            if url.path == "/api/agent/stop":
-                run_id = self.body_json()["id"]
-                with AGENT_LOCK:
-                    if run_id in AGENT_ACTIVE:
-                        AGENT_CANCEL.add(run_id)
-                return self.send_json({"ok": True})
-            if url.path == "/api/jobs/delete":
-                job_id = self.body_json()["id"]
-                with lock:
-                    save_json(JOBS_PATH, [j for j in load_json(JOBS_PATH, []) if j["id"] != job_id])
-                return self.send_json({"ok": True})
-            if url.path == "/api/config":
-                new = self.body_json()
-                save_config(new)
-                return self.send_json({"ok": True})
-            self.send_error(404)
+            b = self.body_json()
+            routes = {
+                "/api/library/delete": lambda: ok(delete_asset(cfg, b["id"])),
+                "/api/library/from_job": lambda: add_output_to_library(cfg, b["id"], b.get("folder")),
+                "/api/library/move": lambda: move_assets(b["ids"], b.get("folder")),
+                "/api/folders": lambda: folder_action(b),
+                "/api/test": lambda: test_model_endpoint(cfg, b),
+                "/api/rewrite": lambda: rewrite(cfg, b),
+                "/api/generate": lambda: generate_any(cfg, b),
+                "/api/jobs/delete": lambda: ok(delete_job(b["id"])),
+                "/api/agent/start": lambda: agent_start(cfg, b),
+                "/api/agent/revise": lambda: agent_revise(cfg, b),
+                "/api/agent/resume": lambda: agent_resume(cfg, b),
+                "/api/agent/stop": lambda: ok(agent_stop(b["id"])),
+                "/api/config": lambda: ok(save_config(b)),
+            }
+            if url.path not in routes:
+                return self.send_error(404)
+            self.send_json(routes[url.path]())
         except subprocess.CalledProcessError as e:
             self.send_json({"error": "ffmpeg 失败：" + (e.stderr or b"").decode("utf-8", "replace")[-800:]}, 400)
         except (ValueError, RuntimeError, KeyError) as e:
@@ -2560,9 +2482,6 @@ if __name__ == "__main__":
     n = restore_inputs(load_config())
     if n:
         print(f"Restored {n} library files into ComfyUI's input folder")
-    # Windows lets a second process bind the same port when SO_REUSEADDR is set; an old server
-    # would then keep answering. Refuse instead, so a double start fails loudly.
-    ThreadingHTTPServer.allow_reuse_address = os.name != "nt"
     httpd = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     MONITOR.start()
     print(f"H3 Toybox running at http://127.0.0.1:{PORT}  (data: {DATA})")

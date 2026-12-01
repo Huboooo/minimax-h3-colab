@@ -61,7 +61,8 @@ class DirectorSkillsTest(unittest.TestCase):
     def test_selected_direction_reaches_ref_and_base_rewrite_messages(self):
         guide = self.external / "guide.md"
         guide.write_text("Official guide sentinel", encoding="utf-8")
-        self.cfg.update(rewriter={"image_side": 768}, guides={"ref": str(guide), "base": str(guide)})
+        self.cfg.update(rewriter={"image_side": 768})
+        scope["GUIDES"] = {"ref": guide, "base": guide}  # the real guides are downloaded by the notebook
         chosen = {"image": [], "video": [], "audio": []}
         for task in ("Ref2VA", "T2VA"):
             with self.subTest(task=task):
