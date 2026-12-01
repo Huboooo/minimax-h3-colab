@@ -168,7 +168,7 @@
   <form method="dialog" class="settings-form">
     <div class="settings-head"><h2>⚙ 设定</h2><button value="cancel" class="pill small" title="关闭">✕</button></div>
     <div class="settings-body">
-      <fieldset>
+      <fieldset id="cfgRewriterSettings">
         <legend>✨ 提示词改写</legend>
         <div class="providers" id="cfgProvider">
           <label class="prov"><input type="radio" name="provider" value="local"><span><b>🧸 本地小模型</b><small>H3 官方 9B 改写模型，在 ComfyUI 里跑，不用密钥</small></span></label>
@@ -188,18 +188,18 @@
         </div>
 
         <div class="prov-panel" data-panel="gemini">
-          <label>API 密钥 <span class="key-row"><input id="cfgGemKey" type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key="gemini">清除</button></span></label>
-          <label>模型（可从列表选，也可以自己输入）<input id="cfgGemModel" type="text" list="gemModels"></label>
+          <label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
+          <label>改写模型（可从列表选，也可以自己输入）<input data-model type="text" list="gemModels"></label>
           <datalist id="gemModels"></datalist>
-          <div class="verify"><button type="button" class="pill small blue" data-verify="gemini">🔍 验证</button><span class="vres" id="gemResult"></span></div>
+          <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
         </div>
 
         <div class="prov-panel" data-panel="openai">
-          <label>接口地址 <input id="cfgOaUrl" type="text" placeholder="例：https://api.openai.com/v1　或　http://127.0.0.1:1234/v1"></label>
-          <label>API 密钥（本地服务器可留空）<span class="key-row"><input id="cfgOaKey" type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key="openai">清除</button></span></label>
-          <label>模型 <input id="cfgOaModel" type="text" list="oaModels" placeholder="例：gpt-5-mini"></label>
+          <label>接口地址 <input data-base-url type="text" placeholder="例：https://api.openai.com/v1　或　http://127.0.0.1:1234/v1"></label>
+          <label>API 密钥（本地服务器可留空）<span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
+          <label>改写模型 <input data-model type="text" list="oaModels" placeholder="输入模型 ID 或从验证列表选择"></label>
           <datalist id="oaModels"></datalist>
-          <div class="verify"><button type="button" class="pill small blue" data-verify="openai">🔍 验证</button><span class="vres" id="oaResult"></span></div>
+          <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>
         </div>
 
         <div class="grid3">
@@ -207,6 +207,31 @@
           <label>top_p <input id="cfgTopP" type="number" min="0.05" max="1" step="0.05"></label>
           <label>参考图边长 <input id="cfgSide" type="number" min="256" max="2048" step="64"></label>
         </div>
+      </fieldset>
+      <fieldset id="cfgAgentSettings">
+        <legend>🤖 短片 Agent・整片規劃</legend>
+        <details>
+          <summary>🧠 本地 MoE（OpenAI 相容端點）</summary>
+          <div class="prov-panel on" data-panel="openai">
+            <label>端點網址 <input data-base-url type="text" placeholder="輸入 OpenAI 相容端點網址"></label>
+            <label>API 金鑰（本機伺服器可留空）<span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
+            <label>規劃模型 <input data-model type="text" list="agentOaModels" placeholder="輸入模型 ID 或從驗證清單選擇"></label>
+            <datalist id="agentOaModels"></datalist>
+            <label>規劃輸出上限（token） <input id="cfgAgentMaxTokens" type="number" min="1" step="1" required></label>
+            <label class="switch"><input id="cfgAgentLmStudio" type="checkbox"><span></span> LM Studio 原生 API（關閉思考）</label>
+            <label class="switch"><input id="cfgAgentStream" type="checkbox"><span></span> 規劃使用 SSE</label>
+            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 驗證</button><span class="vres" aria-live="polite"></span></div>
+          </div>
+        </details>
+        <details>
+          <summary>💎 Gemini</summary>
+          <div class="prov-panel on" data-panel="gemini">
+            <label>API 金鑰 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
+            <label>規劃模型 <input data-model type="text" list="agentGemModels"></label>
+            <datalist id="agentGemModels"></datalist>
+            <div class="verify"><button type="button" class="pill small blue" data-verify>🔍 驗證</button><span class="vres" aria-live="polite"></span></div>
+          </div>
+        </details>
       </fieldset>
       <fieldset>
         <legend>🎛 LoRA 分组（关闭动作强度时只应用“文戏”）</legend>

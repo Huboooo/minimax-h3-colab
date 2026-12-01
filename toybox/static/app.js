@@ -600,7 +600,7 @@ async function imageToVideo(job) {
 }
 
 // ------------------------------------------------------------ 🤖 短片 Agent
-const RUN_STATUS = { queued: "排队中", planning: "规划中", generating: "生成中", done: "完成", error: "失败" };
+const RUN_STATUS = { queued: "排队中", planning: "规划中", generating: "生成中", done: "完成", error: "失败", interrupted: "已中断" };
 const SEG_STATUS = { waiting: "等待", rewriting: "改写提示词", generating: "生成中", done: "完成" };
 
 async function startAgent() {
@@ -619,23 +619,38 @@ async function startAgent() {
 function runCard(r) {
   const plan = r.plan || {};
   const meta = r.plan_meta;
+  const progress = r.plan_progress;
+  let planning = "";
+  if (r.status === "planning" && progress) {
+    const now = progress.observed_at;
+    planning = `<span>已等待 ${Math.max(0, Math.floor(now - progress.started_at))} 秒</span>`;
+    if (progress.stream) {
+      planning += progress.first_event_at
+        ? `<span>首筆資料 ${Math.max(0, progress.first_event_at - progress.started_at).toFixed(1)} 秒</span><span>上次收資料 ${Math.max(0, Math.floor(now - progress.last_event_at))} 秒前</span>`
+        : "<span>等待首筆 SSE 資料</span>";
+    }
+  }
   const segs = (plan.segments || []).map((s, i) => {
     const st = (r.segments || [])[i]?.status || "waiting";
     const lines = (s.dialogue || []).filter(d => d.line).map(d => `<div class="line">${esc(d.who)}：“${esc(d.line)}”</div>`).join("");
     return `<div class="aseg"><div><div class="sno">第 ${i + 1} 段</div><div>${s.seconds}s</div><span class="sst ${st}">${SEG_STATUS[st] || st}</span></div>
       <div>${esc(s.action)}${lines}<div class="hint">结尾：${esc(s.end_state)}</div></div></div>`;
   }).join("");
-  const fin = r.final?.full_video ? `outputs/${r.final.full_video}` : r.final?.video ? viewUrl(r.final.video) : "";
+  const fin = r.final?.asset_file ? `library/${encodeURIComponent(r.final.asset_file)}`
+    : r.final?.full_video ? `outputs/${r.final.full_video}` : r.final?.video ? viewUrl(r.final.video) : "";
+  const active = ["queued", "planning", "generating"].includes(r.status);
   return `<div class="run" data-id="${r.id}">
     <h3>${esc(plan.title || r.instruction.slice(0, 30))}</h3>
     ${plan.logline ? `<div class="logline">${esc(plan.logline)}</div>` : ""}
     <div class="rmeta"><span>${RUN_STATUS[r.status] || r.status}</span><span>${r.total} 秒</span><span>${r.aspect} ${r.resolution}</span>
       <span>${r.planner === "gemini" ? "💎 Gemini" : "🧠 本地 MoE"}</span>
-      ${meta ? `<span>规划 ${meta.seconds} 秒・${meta.rounds} 轮</span>` : ""}</div>
+      ${planning}
+      ${meta && r.status !== "planning" ? `<span>规划 ${meta.seconds} 秒・${meta.rounds} 轮</span>` : ""}</div>
     ${r.error ? `<div class="error">${esc(r.error)}</div>` : ""}
     ${fin ? `<video controls preload="metadata" src="${fin}"></video>` : ""}
     ${segs}
-    ${r.status === "planning" || r.status === "generating" ? `<div class="revise"><button class="pill small" data-ract="stop">停止</button></div>` :
+    ${r.can_resume ? '<div class="revise"><button class="pill small blue" data-ract="resume">继续短片</button></div>' : ""}
+    ${active ? `<div class="revise"><button class="pill small" data-ract="stop">停止</button></div>` :
       r.plan ? `<div class="revise"><input placeholder="想改什么？例：第二段改成下雨，她撑着伞" maxlength="200"><button class="pill small blue" data-ract="revise">✏️ 修改</button></div>` : ""}
     <div class="rlog">${(r.log || []).slice(-4).map(l => esc(l[1])).join("<br>")}</div></div>`;
 }
@@ -643,8 +658,12 @@ function runCard(r) {
 async function loadRuns() {
   clearTimeout(loadRuns.t);
   if (state.top !== "agent") return;
-  let runs = [];
-  try { runs = await api("api/agent/runs"); } catch (e) { return; }
+  let runs;
+  try { runs = await api("api/agent/runs"); }
+  catch {
+    loadRuns.t = setTimeout(loadRuns, 3000);
+    return;
+  }
   const panel = $("#agentPanel");
   const html = runs.slice(0, 5).map(runCard).join("") || `<div class="hint">还没有短片。放几张参考图、写一句话，按“🤖 开始做短片”。</div>`;
   // keep a typed revision and a playing video intact: only redraw when something changed
@@ -697,19 +716,33 @@ function syncSegs() {
 
 const GEMINI_DEFAULTS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"];
 
-function setDatalist(id, names) {
-  $(id).innerHTML = [...new Set(names)].map(n => `<option value="${esc(n)}">`).join("");
+function setDatalist(list, names) {
+  list.innerHTML = [...new Set(names)].map(n => `<option value="${esc(n)}">`).join("");
 }
 
 function showProvider(p) {
   for (const r of document.querySelectorAll("[name=provider]")) r.checked = r.value === p;
-  for (const el of document.querySelectorAll(".prov-panel")) el.classList.toggle("on", el.dataset.panel === p);
+  for (const el of $("#cfgRewriterSettings").querySelectorAll(".prov-panel")) el.classList.toggle("on", el.dataset.panel === p);
 }
 
 function keyPlaceholder(el, has) {
   el.value = "";
   el.dataset.clear = "";
   el.placeholder = has ? "已保存（留空＝继续使用）" : "粘贴 API 密钥";
+}
+
+function setupRemotePanels(fieldset, config) {
+  for (const provider of ["gemini", "openai"]) {
+    const panel = $(`[data-panel="${provider}"]`, fieldset);
+    const profile = config[provider];
+    keyPlaceholder($("[data-api-key]", panel), profile.has_key);
+    $("[data-model]", panel).value = profile.model || "";
+    const url = $("[data-base-url]", panel);
+    if (url) url.value = profile.base_url || "";
+    setDatalist($("datalist", panel), provider === "gemini" ? GEMINI_DEFAULTS : []);
+    $(".vres", panel).textContent = "";
+    $(".vres", panel).className = "vres";
+  }
 }
 
 async function openSettings() {
@@ -725,13 +758,15 @@ async function openSettings() {
   $("#cfgTemp").value = rw.temperature;
   $("#cfgTopP").value = rw.top_p;
   $("#cfgSide").value = rw.image_side;
-  keyPlaceholder($("#cfgGemKey"), rw.gemini.has_key);
-  $("#cfgGemModel").value = rw.gemini.model || GEMINI_DEFAULTS[0];
-  setDatalist("#gemModels", GEMINI_DEFAULTS);
-  $("#cfgOaUrl").value = rw.openai.base_url || "";
-  keyPlaceholder($("#cfgOaKey"), rw.openai.has_key);
-  $("#cfgOaModel").value = rw.openai.model || "";
-  for (const id of ["#gemResult", "#oaResult"]) { $(id).textContent = ""; $(id).className = "vres"; }
+  setupRemotePanels($("#cfgRewriterSettings"), rw);
+  const agentSettings = $("#cfgAgentSettings");
+  setupRemotePanels(agentSettings, c.agent);
+  for (const details of agentSettings.querySelectorAll("details")) {
+    details.open = $("[data-panel]", details).dataset.panel === $("#agentPlanner").value;
+  }
+  $("#cfgAgentStream").checked = c.agent.stream;
+  $("#cfgAgentMaxTokens").value = c.agent.max_tokens;
+  $("#cfgAgentLmStudio").checked = c.agent.lmstudio_no_thinking;
   showProvider(rw.provider || "local");
   $("#cfgUrl").value = c.comfy_url;
   $("#cfgLoras").innerHTML = lora_nodes.map(l => `
@@ -740,21 +775,37 @@ async function openSettings() {
   $("#settings").showModal();
 }
 
-function keyValue(el) { return el.dataset.clear ? "__CLEAR__" : el.value.trim(); }
-
-function providerForm(p) {
-  if (p === "gemini") return { api_key: $("#cfgGemKey").value.trim(), model: $("#cfgGemModel").value.trim() };
-  return { base_url: $("#cfgOaUrl").value.trim(), api_key: $("#cfgOaKey").value.trim(), model: $("#cfgOaModel").value.trim() };
+function providerForm(panel) {
+  const key = $("[data-api-key]", panel);
+  const conf = {
+    api_key: key.dataset.clear ? "__CLEAR__" : key.value.trim(),
+    model: $("[data-model]", panel).value.trim(),
+  };
+  const url = $("[data-base-url]", panel);
+  if (url) conf.base_url = url.value.trim();
+  return conf;
 }
 
-async function verifyProvider(p) {
-  const out = $(p === "gemini" ? "#gemResult" : "#oaResult");
+function remoteProfiles(fieldset) {
+  return {
+    gemini: providerForm($('[data-panel="gemini"]', fieldset)),
+    openai: providerForm($('[data-panel="openai"]', fieldset)),
+  };
+}
+
+async function verifyProvider(panel) {
+  const provider = panel.dataset.panel;
+  const planner = panel.closest("#cfgAgentSettings") !== null;
+  const out = $(".vres", panel);
   out.className = "vres"; out.textContent = "连接中…";
   try {
-    const r = await api("api/rewriter/test", { provider: p, conf: providerForm(p) });
+    const r = await api(planner ? "api/agent/test" : "api/rewriter/test", {
+      provider, conf: providerForm(panel), stream: planner && $("#cfgAgentStream").checked,
+      lmstudio_no_thinking: planner && $("#cfgAgentLmStudio").checked,
+    });
     out.className = "vres ok";
     out.textContent = `✅ 端点活着（${(r.ms / 1000).toFixed(1)} 秒，回复“${r.reply}”）` + (r.models.length ? `，列表抓到 ${r.models.length} 个模型` : "");
-    if (r.models.length) setDatalist(p === "gemini" ? "#gemModels" : "#oaModels", (p === "gemini" ? GEMINI_DEFAULTS : []).concat(r.models));
+    if (r.models.length) setDatalist($("datalist", panel), (provider === "gemini" ? GEMINI_DEFAULTS : []).concat(r.models));
   } catch (e) {
     out.className = "vres bad"; out.textContent = "❌ " + e.message;
   }
@@ -767,8 +818,12 @@ async function saveSettings() {
     provider, model: $("#cfgModel").value, thinking: $("#cfgThinking").checked, mtp: $("#cfgMtp").value,
     max_length: +$("#cfgMaxLen").value, temperature: +$("#cfgTemp").value, top_p: +$("#cfgTopP").value,
     image_side: +$("#cfgSide").value,
-    gemini: { api_key: keyValue($("#cfgGemKey")), model: $("#cfgGemModel").value.trim() || GEMINI_DEFAULTS[0] },
-    openai: { base_url: $("#cfgOaUrl").value.trim(), api_key: keyValue($("#cfgOaKey")), model: $("#cfgOaModel").value.trim() },
+    ...remoteProfiles($("#cfgRewriterSettings")),
+  });
+  Object.assign(c.agent, remoteProfiles($("#cfgAgentSettings")), {
+    stream: $("#cfgAgentStream").checked,
+    max_tokens: $("#cfgAgentMaxTokens").valueAsNumber,
+    lmstudio_no_thinking: $("#cfgAgentLmStudio").checked,
   });
   c.comfy_url = $("#cfgUrl").value.trim();
   const sel = [...document.querySelectorAll("[data-lora]")];
@@ -830,14 +885,15 @@ function bind() {
   // settings: provider tabs, verify, clear stored keys, fast-mode hint
   $("#cfgProvider").addEventListener("change", e => showProvider(e.target.value));
   $("#settings").addEventListener("click", e => {
-    if (e.target.dataset.verify) verifyProvider(e.target.dataset.verify);
-    const k = e.target.dataset.clearKey;
-    if (k) {
-      const el = $(k === "gemini" ? "#cfgGemKey" : "#cfgOaKey");
+    if (e.target.matches("[data-verify]")) verifyProvider(e.target.closest(".prov-panel"));
+    if (e.target.matches("[data-clear-key]")) {
+      const el = $("[data-api-key]", e.target.closest(".prov-panel"));
       el.value = ""; el.dataset.clear = "1"; el.placeholder = "保存后会删除已保存的密钥";
     }
   });
-  for (const id of ["#cfgGemKey", "#cfgOaKey"]) $(id).addEventListener("input", e => (e.target.dataset.clear = ""));
+  for (const key of $("#settings").querySelectorAll("[data-api-key]")) {
+    key.addEventListener("input", () => (key.dataset.clear = ""));
+  }
   $("#fastMode").addEventListener("change", e => ($("#fastHint").textContent = e.target.checked ? "8 步" : "12 步"));
 
   $("#projGrid").addEventListener("click", e => {
@@ -936,6 +992,13 @@ function bind() {
     const run = e.target.closest(".run")?.dataset.id;
     const act = e.target.dataset.ract;
     if (!run || !act) return;
+    if (act === "resume") {
+      e.target.disabled = true;
+      api("api/agent/resume", { id: run })
+        .then(() => { toast("正在從已存進度繼續"); loadRuns(); })
+        .catch(err => { e.target.disabled = false; toast(err.message, true); });
+      return;
+    }
     if (act === "revise") {
       const input = e.target.closest(".run").querySelector(".revise input");
       if (!input.value.trim()) return toast("写一句想怎么改", true);

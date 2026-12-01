@@ -1370,6 +1370,14 @@ fieldset select:focus, fieldset input:focus {
   display: flex;
   animation: rise-in 0.18s var(--ease);
 }
+#cfgAgentSettings summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+#cfgAgentSettings details[open] summary {
+  margin-bottom: 8px;
+}
 .key-row { display: flex; gap: 8px; align-items: center; }
 .key-row .pill { flex: none; white-space: nowrap; }
 .verify { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

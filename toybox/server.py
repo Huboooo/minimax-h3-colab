@@ -96,12 +96,14 @@ DEFAULT_CONFIG = {
     # gemini = Google API, key read from key_file at call time (never copied into config or the browser)
     "agent": {
         "provider": "openai",
-        "base_url": "http://127.0.0.1:8080/v1",
-        "model": "qwen36-35b-a3b",
-        "gemini_model": "gemini-3.5-flash-lite",
+        "openai": {"base_url": "http://127.0.0.1:8080/v1", "api_key": "", "model": "qwen36-35b-a3b"},
+        "gemini": {"api_key": "", "model": "gemini-3.5-flash-lite"},
         "gemini_key_file": "",
         "temperature": 0.6,
         "max_seconds": 60,
+        "max_tokens": 4096,
+        "lmstudio_no_thinking": False,
+        "stream": False,
     },
     # 🖼 图片 tab: Qwen-Image 2.1 with ComfyUI's own template wiring (TextEncodeQwenImage21 + KSampler, cfg 1)
     "image": {
@@ -188,53 +190,97 @@ def deep_merge(base, extra):
     return base
 
 
-API_KEYS = (("rewriter", "gemini"), ("rewriter", "openai"))
+API_KEYS = (
+    ("rewriter", "gemini", "gemini"),
+    ("rewriter", "openai", "openai"),
+    ("agent", "gemini", "agent_gemini"),
+    ("agent", "openai", "agent_openai"),
+)
+CONFIG_LOCK = threading.RLock()
 
 
 def load_config():
-    saved = load_json(CONFIG_PATH, {})
+    with CONFIG_LOCK:
+        saved = load_json(CONFIG_PATH, {})
+        secrets = load_json(SECRETS_PATH, {})
     saved.pop("guide_path", None)  # H3 Studio's single-guide key
     cfg = deep_merge(copy.deepcopy(DEFAULT_CONFIG), saved)
-    secrets = load_json(SECRETS_PATH, {})
-    for a, b in API_KEYS:
-        if secrets.get(b):
-            cfg[a][b]["api_key"] = secrets[b]
+    for section, provider, name in API_KEYS:
+        if name in secrets:
+            cfg[section][provider]["api_key"] = secrets[name]
+    # Seed each new planner profile from the settings the old planner actually used.
+    # Once saved, even an empty value is independent from the rewriter.
+    agent = cfg["agent"]
+    saved_agent = saved.get("agent", {})
+    if "openai" not in saved_agent:
+        shared = cfg["rewriter"]["openai"]
+        if (shared.get("base_url") or "").strip():
+            agent["openai"] = dict(shared)
+        else:
+            for key in ("base_url", "model"):
+                if key in saved_agent:
+                    agent["openai"][key] = saved_agent[key]
+        if "agent_openai" in secrets:
+            agent["openai"]["api_key"] = secrets["agent_openai"]
+    if "gemini" not in saved_agent:
+        agent["gemini"]["model"] = saved_agent.get("gemini_model", agent["gemini"]["model"])
+        agent["gemini"]["api_key"] = secrets.get("agent_gemini", cfg["rewriter"]["gemini"]["api_key"])
     return cfg
+
+
+def model_endpoint(cfg, section, provider):
+    conf = dict(cfg[section][provider])
+    if section == "agent" and provider == "gemini":
+        key_file = Path(cfg["agent"].get("gemini_key_file") or "")
+        if key_file.is_file():
+            conf["api_key"] = key_file.read_text(encoding="utf-8").strip()
+    return conf
 
 
 def public_config(cfg):
     """Config for the browser: API keys are never sent back, only whether one is stored."""
     out = copy.deepcopy(cfg)
-    for a, b in API_KEYS:
-        sect = out[a][b]
-        sect["has_key"] = bool(sect.get("api_key"))
-        sect["api_key"] = ""
+    for section, provider, _ in API_KEYS:
+        conf = out[section][provider]
+        conf["has_key"] = bool(conf.get("api_key"))
+        conf["api_key"] = ""
+    if Path(cfg["agent"].get("gemini_key_file") or "").is_file():
+        out["agent"]["gemini"]["has_key"] = True
     return out
 
 
 def save_config(new):
     """An empty api_key from the form keeps the stored key; "__CLEAR__" removes it."""
-    old = load_config()
-    new = {k: new[k] for k in DEFAULT_CONFIG if k in new}
-    for a, b in API_KEYS:
-        sect = new.get(a, {}).get(b)
-        if isinstance(sect, dict):
-            sect.pop("has_key", None)
-            key = sect.get("api_key", "")
-            sect["api_key"] = "" if key == "__CLEAR__" else key.strip() or old[a][b].get("api_key", "")
-    secrets = {}
-    for a, b in API_KEYS:
-        sect = new.get(a, {}).get(b)
-        key = sect.pop("api_key", "") if isinstance(sect, dict) else old[a][b].get("api_key", "")
-        if key:
-            secrets[b] = key
-    stored = deep_merge(load_json(CONFIG_PATH, {}), new)
-    for a, b in API_KEYS:  # keys written by older versions into config.json
-        stored.get(a, {}).get(b, {}).pop("api_key", None)
-    save_json(CONFIG_PATH, stored)
-    if secrets or SECRETS_PATH.exists():
-        SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        save_json(SECRETS_PATH, secrets)
+    with CONFIG_LOCK:
+        old = load_config()
+        new = {k: copy.deepcopy(new[k]) for k in DEFAULT_CONFIG if k in new}
+        if "max_tokens" in new.get("agent", {}):
+            value = new["agent"]["max_tokens"]
+            if type(value) is not int or value <= 0:
+                raise ValueError("規劃輸出上限須為正整數")
+        secrets = {}
+        for section, provider, name in API_KEYS:
+            group = new.setdefault(section, {})
+            draft = group.get(provider, {})
+            profile = dict(old[section][provider], **draft)
+            entered = (draft.get("api_key") or "").strip()
+            if entered and section == "agent" and provider == "gemini":
+                group["gemini_key_file"] = ""  # an explicit key or Clear replaces the old key-file source
+            key = "" if entered == "__CLEAR__" else entered or old[section][provider].get("api_key", "")
+            if key:
+                secrets[name] = key
+            profile.pop("api_key", None)
+            profile.pop("has_key", None)
+            group[provider] = profile
+        stored = deep_merge(load_json(CONFIG_PATH, {}), new)
+        for section, provider, _ in API_KEYS:  # keys written by older versions into config.json
+            stored[section][provider].pop("api_key", None)
+        for key in ("base_url", "model", "gemini_model"):
+            stored["agent"].pop(key, None)
+        if secrets or SECRETS_PATH.exists():
+            SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            save_json(SECRETS_PATH, secrets)
+        save_json(CONFIG_PATH, stored)
 
 
 def restore_inputs(cfg):
@@ -262,9 +308,12 @@ def comfy(cfg, path, payload=None, timeout=60):
         return json.load(r)
 
 
-def queue_prompt(cfg, wf):
+def queue_prompt(cfg, wf, prompt_id=None):
+    payload = {"prompt": wf, "client_id": MONITOR.client_id}
+    if prompt_id:
+        payload["prompt_id"] = prompt_id
     try:
-        return comfy(cfg, "/prompt", {"prompt": wf, "client_id": MONITOR.client_id})["prompt_id"]
+        return comfy(cfg, "/prompt", payload)["prompt_id"]
     except urllib.error.HTTPError as e:
         raise RuntimeError("ComfyUI 拒绝了工作流：" + e.read().decode("utf-8", "replace")[:2000])
 
@@ -558,21 +607,25 @@ def video_frames(path, count):
     return duration, out
 
 
-def last_frame(path):
+def last_frame(path, *, min_duration=None):
     """The final decodable frame of a video."""
     frame = None
     with av.open(str(path)) as c:
         stream = c.streams.video[0]
         duration = probe_video(path)[0]
+        if min_duration is not None and duration < min_duration:
+            raise ValueError("影片長度不足")
         c.seek(int(max(0.0, duration - 1.5) / stream.time_base), stream=stream, backward=True)
         for f in c.decode(stream):
             frame = f
     if frame is None:
         raise ValueError("读不到延伸视频的最后一帧")
+    if min_duration is not None and (frame.time is None or frame.time < duration - 0.25 or frame.is_corrupt):
+        raise ValueError("视频末尾不完整")
     return frame.to_image()
 
 
-def add_asset(cfg, filename, body, folder=None):
+def add_asset(cfg, filename, body, folder=None, *, from_job=None):
     ext = Path(filename).suffix.lower()
     kind = "image" if ext in IMAGE_EXT else "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else None
     if kind is None:
@@ -583,6 +636,8 @@ def add_asset(cfg, filename, body, folder=None):
     stored.write_bytes(body)
     item = {"id": asset_id, "name": Path(filename).name, "kind": kind, "file": stored.name,
             "comfy_name": f"h3fe_{asset_id}{ext}", "created": time.time(), "folder": folder or None}
+    if from_job:
+        item["from_job"] = from_job
     thumb = LIBRARY / f"{asset_id}_thumb.jpg"
     if kind == "image":
         with Image.open(stored) as im:
@@ -608,36 +663,37 @@ def add_asset(cfg, filename, body, folder=None):
     return item
 
 
-def add_output_to_library(cfg, job_id, folder=None):
+def add_output_to_library(cfg, job_id, folder=None, *, reuse=False):
     job = next((j for j in load_json(JOBS_PATH, []) if j["id"] == job_id), None)
     if not job or job.get("status") != "done":
         raise ValueError("这个工作还没有完成的视频")
-    if job.get("image"):
+    if reuse or job.get("image"):
         # 🎬 变成视频 and ＋加入素材库 on the same picture must not stack up copies in the library
-        known = next((i for i in library_index() if i.get("from_job") == job_id), None)
+        known = next((i for i in library_index() if i.get("from_job") == job_id and (LIBRARY / i["file"]).is_file()), None)
         if known:
             return known
+    if job.get("image"):
         tmp = OUTPUTS / f"_lib_{job_id}.png"
         comfy_download(cfg, job["image"], tmp)
         body = tmp.read_bytes()
         tmp.unlink(missing_ok=True)
-        item = add_asset(cfg, job["image"]["filename"], body, folder)
-        with lock:
-            index = library_index()
-            for i in index:
-                if i["id"] == item["id"]:
-                    i["from_job"] = job_id
-            save_json(LIBRARY / "library.json", index)
-        return dict(item, from_job=job_id)
+        return add_asset(cfg, job["image"]["filename"], body, folder, from_job=job_id)
     if job.get("full_video"):
         body, name = (OUTPUTS / job["full_video"]).read_bytes(), job["full_video"]
     else:
         v = job["video"]
-        tmp = OUTPUTS / f"_lib_{job_id}.mp4"
-        comfy_download(cfg, v, tmp)
-        body, name = tmp.read_bytes(), v["filename"]
-        tmp.unlink(missing_ok=True)
-    return add_asset(cfg, name, body, folder)
+        path = local_comfy_video(v) if reuse else None
+        name = v["filename"]
+        if path:
+            body = path.read_bytes()
+        else:
+            tmp = OUTPUTS / f"_lib_{job_id}.mp4"
+            try:
+                comfy_download(cfg, v, tmp)
+                body = tmp.read_bytes()
+            finally:
+                tmp.unlink(missing_ok=True)
+    return add_asset(cfg, name, body, folder, from_job=job_id if reuse else None)
 
 
 def delete_asset(cfg, asset_id):
@@ -994,18 +1050,18 @@ def rewrite_local(cfg, system, parts, job_id):
     return "".join(entry["outputs"].get("3", {}).get("text", [])).strip()
 
 
-def http_json(url, payload=None, headers=None, timeout=600, retries=2):
+def http_json(url, payload=None, headers=None, timeout=600, retries=2, *, reader=json.load):
     """JSON request; transient server errors (500/502/503, common on free Gemini/Gemma tiers) are retried."""
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET",
                                  headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.load(r)
+            return reader(r)
     except urllib.error.HTTPError as e:
         if e.code in (500, 502, 503) and retries > 0:
             time.sleep(3)
-            return http_json(url, payload, headers, timeout, retries - 1)
+            return http_json(url, payload, headers, timeout, retries - 1, reader=reader)
         detail = e.read().decode("utf-8", "replace")
         try:
             parsed = json.loads(detail)
@@ -1049,7 +1105,49 @@ def openai_url(base):
     return base if base.endswith("/chat/completions") else base + "/chat/completions"
 
 
-def rewrite_openai(oa, rw, system, parts, max_tokens=None):
+def sse_data(response, on_event):
+    if response.headers.get_content_type() != "text/event-stream":
+        raise RuntimeError("端點未回傳 SSE。請確認端點支援串流，或在設定關閉本地 MoE 串流。")
+    data_lines = []
+    for raw_line in response:
+        line = raw_line.decode("utf-8").rstrip("\r\n")
+        if line.startswith("data:"):
+            data_lines.append(line[5:].removeprefix(" "))
+        if line or not data_lines:
+            continue
+        data = "\n".join(data_lines)
+        data_lines.clear()
+        if on_event:
+            on_event()
+        yield data
+
+
+def read_chat_stream(response, on_event):
+    chunks = []
+    finish_reason = None
+    reasoning = False
+    for data in sse_data(response, on_event):
+        if data.strip() == "[DONE]":
+            return {"choices": [{"message": {"content": "".join(chunks)}, "finish_reason": finish_reason}],
+                    "has_reasoning": reasoning}
+
+        event = json.loads(data)
+        if event.get("error"):
+            error = event["error"]
+            detail = error.get("message", str(error)) if isinstance(error, dict) else str(error)
+            raise RuntimeError("端點串流錯誤：" + str(detail)[:300])
+        for choice in event.get("choices") or []:
+            if choice.get("index", 0) == 0:
+                finish_reason = choice.get("finish_reason") or finish_reason
+                delta = choice.get("delta") or {}
+                reasoning = reasoning or bool(delta.get("reasoning_content") or delta.get("reasoning"))
+                content = delta.get("content")
+                if isinstance(content, str):
+                    chunks.append(content)
+    raise RuntimeError("端點串流在收到 [DONE] 前中斷。")
+
+
+def rewrite_openai(oa, rw, system, parts, max_tokens=None, *, stream=False, on_event=None, diagnostics=None):
     content = [{"type": "text", "text": p} if kind == "text" else
                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + jpeg_b64(p)}} for kind, p in parts]
     messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
@@ -1057,14 +1155,66 @@ def rewrite_openai(oa, rw, system, parts, max_tokens=None):
                "temperature": float(rw["temperature"]), "top_p": float(rw["top_p"]),
                "max_tokens": int(max_tokens or rw["max_length"])}
     headers = {"Authorization": "Bearer " + oa["api_key"]} if oa.get("api_key") else {}
-    out = http_json(openai_url(oa.get("base_url")), payload, headers)
+    reader = json.load
+    if stream:
+        payload["stream"] = True
+        headers["Accept"] = "text/event-stream"
+        reader = lambda response: read_chat_stream(response, on_event)
+    out = http_json(openai_url(oa.get("base_url")), payload, headers, reader=reader)
     try:
-        text = out["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError):
+        choice = out["choices"][0]
+        message = choice["message"]
+        text = message.get("content") if diagnostics is not None else message["content"]
+    except (AttributeError, KeyError, IndexError, TypeError):
         raise RuntimeError("端点没有返回内容：" + json.dumps(out, ensure_ascii=False)[:400])
     if isinstance(text, list):
         text = "".join(c.get("text", "") for c in text)
-    return re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
+    if diagnostics is not None:
+        diagnostics.update(finish_reason=choice.get("finish_reason"), max_tokens=payload["max_tokens"],
+                           reasoning=bool(out.get("has_reasoning") or message.get("reasoning_content")
+                                          or message.get("reasoning") or "<think>" in (text or "")))
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
+    return "" if diagnostics is not None and text.startswith("<think>") else text
+
+
+def read_lmstudio_stream(response, on_event):
+    for data in sse_data(response, on_event):
+        event = json.loads(data)
+        if event.get("type") == "error":
+            raise RuntimeError("LM Studio 串流錯誤：" + str(event["error"].get("message", ""))[:300])
+        if event.get("type") == "chat.end":
+            return event["result"]
+    raise RuntimeError("LM Studio 串流在收到 chat.end 前中斷。")
+
+
+def lmstudio_plan(oa, rw, system, parts, max_tokens, *, stream=False, on_event=None, diagnostics=None):
+    # Keep the configured origin (and any reverse-proxy prefix) for the native endpoint.
+    base = (oa.get("base_url") or "").strip().rstrip("/")
+    if not base:
+        raise ValueError("還沒有填 LM Studio 端點網址")
+    for suffix in ("/api/v1/chat", "/v1/chat/completions", "/api/v1", "/v1", "/chat/completions"):
+        if base.endswith(suffix):
+            base = base.removesuffix(suffix)
+            break
+    model = (oa.get("model") or "").strip()
+    if not model:
+        raise ValueError("請填寫 LM Studio 規劃模型 ID")
+    inputs = [{"type": "text", "content": p} if kind == "text" else
+              {"type": "image", "data_url": "data:image/jpeg;base64," + jpeg_b64(p)} for kind, p in parts]
+    payload = {"model": model, "input": inputs, "system_prompt": system,
+               "temperature": float(rw["temperature"]), "top_p": float(rw["top_p"]),
+               "max_output_tokens": max_tokens, "reasoning": "off", "store": False, "stream": stream}
+    headers = {"Authorization": "Bearer " + oa["api_key"]} if oa.get("api_key") else {}
+    reader = json.load
+    if stream:
+        headers["Accept"] = "text/event-stream"
+        reader = lambda response: read_lmstudio_stream(response, on_event)
+    out = http_json(base + "/api/v1/chat", payload, headers, reader=reader)
+    stats = out.get("stats") or {}
+    if diagnostics is not None:
+        diagnostics.update(max_tokens=max_tokens, reasoning=bool(stats.get("reasoning_output_tokens")),
+                           finish_reason="length" if (stats.get("total_output_tokens") or 0) >= max_tokens else None)
+    return "".join(item["content"] for item in out["output"] if item.get("type") == "message").strip()
 
 
 def rewrite(cfg, req):
@@ -1091,16 +1241,22 @@ def rewrite(cfg, req):
     return {"prompt": text, "seconds_used": used, "task": task, "provider": provider}
 
 
-def test_rewriter(cfg, body):
+def test_model_endpoint(cfg, body, section):
     """Settings' 验证 button: a tiny POST to the chosen endpoint, plus its model list when it offers one.
 
     An empty api_key in the form means "keep the stored key" (the browser never receives stored keys).
     """
     provider = body.get("provider")
     if provider not in ("gemini", "openai"):
-        raise ValueError("本地小模型不需要验证")
-    conf = dict(cfg["rewriter"].get(provider, {}))
-    conf.update({k: v for k, v in (body.get("conf") or {}).items() if v not in ("", None)})
+        raise ValueError("请选择要验证的端点")
+    conf = model_endpoint(cfg, section, provider)
+    draft = body.get("conf") or {}
+    for field in ("model", "base_url"):
+        if field in draft:
+            conf[field] = draft[field]
+    key = draft.get("api_key", "")
+    if key:
+        conf["api_key"] = "" if key == "__CLEAR__" else key
     rw = dict(cfg["rewriter"], temperature=0.2, top_p=0.9)
     ping = [("text", "Reply with the single word OK.")]
     t0 = time.time()
@@ -1114,13 +1270,18 @@ def test_rewriter(cfg, body):
         except Exception:
             pass
     else:
-        reply = rewrite_openai(conf, rw, "", ping, max_tokens=512)
+        stream = section == "agent" and body.get("stream", cfg["agent"]["stream"])
+        native = section == "agent" and body.get("lmstudio_no_thinking", cfg["agent"]["lmstudio_no_thinking"])
+        complete = lmstudio_plan if native else rewrite_openai
+        reply = complete(conf, rw, "", ping, max_tokens=512, stream=stream)
         try:
             base = openai_url(conf.get("base_url")).rsplit("/chat/completions", 1)[0]
             headers = {"Authorization": "Bearer " + conf["api_key"]} if conf.get("api_key") else {}
             models = [m["id"] for m in http_json(base + "/models", headers=headers, timeout=20).get("data", [])]
         except Exception:
             pass
+    if section == "agent" and not reply:
+        raise RuntimeError("模型沒有回傳正文。請檢查模型的思考設定。")
     return {"ok": True, "reply": reply[:80], "ms": int((time.time() - t0) * 1000), "models": models}
 
 
@@ -1269,7 +1430,15 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
     return wf, wf[N_SAMPLER]["inputs"]["seed"]
 
 
-def generate(cfg, req):
+def save_job(job, previous_id=None):
+    with lock:
+        jobs = load_json(JOBS_PATH, [])
+        jobs = [j for j in jobs if j["id"] not in (job["id"], previous_id)]
+        jobs.append(job)
+        save_json(JOBS_PATH, sorted(jobs, key=lambda j: -j["created"]))
+
+
+def generate(cfg, req, *, attempt=None):
     mode = req.get("mode", "ref")
     if mode not in ("ref", "frames", "text"):
         raise ValueError("未知的模式")
@@ -1285,7 +1454,7 @@ def generate(cfg, req):
         auto_size = (first.get("width"), first.get("height")) if first.get("width") else None
     size = dims(req["aspect"], req["resolution"], auto_size)
 
-    job_id = uuid.uuid4().hex[:12]
+    job_id = attempt or uuid.uuid4().hex[:12]
     src_job = None
     if src:
         tail = f"h3t_tail_{job_id}.mp4"
@@ -1293,8 +1462,7 @@ def generate(cfg, req):
                 tail=cfg["extend"]["tail_seconds"])
         src_job = {"tail_name": tail}
     wf, seed = build_generate(cfg, final_text, chosen, task, req, size, src_job)
-    prompt_id = queue_prompt(cfg, wf)
-    job = {"id": prompt_id, "created": time.time(), "status": "queued", "mode": mode, "task": task,
+    job = {"id": job_id, "created": time.time(), "status": "queued", "mode": mode, "task": task,
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": req["aspect"],
            "resolution": req["resolution"], "width": size[0], "height": size[1], "seconds": req["seconds"],
            "intensity": req.get("intensity", "off"), "skill": req.get("skill") or "", "tray": req.get("tray", []),
@@ -1304,10 +1472,15 @@ def generate(cfg, req):
     if src:
         job["extend"] = {"source_id": src["id"], "source_name": src["name"], "tail": src_job["tail_name"],
                          "has_audio": src.get("has_audio", False)}
-    with lock:
-        jobs = load_json(JOBS_PATH, [])
-        jobs.insert(0, job)
-        save_json(JOBS_PATH, jobs)
+    if attempt:
+        # Save the job before sending it. The output name also identifies the attempt on older ComfyUI versions
+        # that assign their own prompt ID, and on a fresh VM that has no queue history.
+        wf["sv"]["inputs"]["filename_prefix"] = agent_output_prefix(attempt)
+        job.update(agent_attempt=attempt, status="submitting")
+        save_job(job)
+    prompt_id = queue_prompt(cfg, wf, attempt) if attempt else queue_prompt(cfg, wf)
+    job.update(id=prompt_id, status="queued")
+    save_job(job, attempt)
     return job
 
 
@@ -1529,18 +1702,33 @@ def saved_video(entry):
     return None
 
 
+def local_comfy_video(video):
+    """The Colab notebook configures ComfyUI to write directly into DATA/output."""
+    root = DATA / "output"
+    path = (root / video.get("subfolder", "") / video["filename"]).resolve()
+    if root.resolve() in path.parents and path.is_file():
+        return path
+    return None
+
+
 def finish_extend(cfg, job):
     """Join the conformed source and the new clip into one longer video."""
     src = asset(job["extend"]["source_id"])
     OUTPUTS.mkdir(exist_ok=True)
-    part = OUTPUTS / f"{job['id']}_part.mp4"
-    comfy_download(cfg, job["video"], part)
-    full_src = OUTPUTS / f"{job['id']}_src.mp4"
-    conform(LIBRARY / src["file"], full_src, job["width"], job["height"], src.get("has_audio"))
     name = f"{job['id']}_full.mp4"
-    join_clips(full_src, part, OUTPUTS / name)
-    for p in (part, full_src):
-        p.unlink(missing_ok=True)
+    part = OUTPUTS / f"{job['id']}_part.mp4"
+    full_src = OUTPUTS / f"{job['id']}_src.mp4"
+    temporary = OUTPUTS / f"{job['id']}_joining.mp4"
+    local = local_comfy_video(job["video"])
+    try:
+        if not local:
+            comfy_download(cfg, job["video"], part)
+        conform(LIBRARY / src["file"], full_src, job["width"], job["height"], src.get("has_audio"))
+        join_clips(full_src, local or part, temporary)
+        temporary.replace(OUTPUTS / name)
+    finally:
+        for path in (part, full_src, temporary):
+            path.unlink(missing_ok=True)
     (Path(cfg["comfy_input_dir"]) / job["extend"]["tail"]).unlink(missing_ok=True)
     return name
 
@@ -1562,8 +1750,12 @@ def _refresh_jobs(cfg):
         except OSError:
             return jobs
         running = {item[1] for item in q.get("queue_running", [])}
+        queued = {item[1] for item in q.get("queue_pending", [])}
+        joins = []
         for job in pending:
             if job["status"] == "joining":
+                if job.get("video") and job["id"] not in JOINING_JOBS:
+                    joins.append(job)
                 continue
             entry = history_entry(cfg, job["id"])
             if entry and job.get("mode") == "image":
@@ -1586,16 +1778,21 @@ def _refresh_jobs(cfg):
                 job.update(video=saved_video(entry), finished=time.time())
                 if job.get("extend") and job["video"]:
                     job["status"] = "joining"
-                    threading.Thread(target=join_worker, args=(cfg, dict(job)), daemon=True).start()
+                    joins.append(job)
                 else:
                     job["status"] = "done"
             elif job["id"] in running:
                 job["status"] = "running"
+            elif job.get("agent_attempt") and job["id"] not in queued:
+                job.update(status="error", error="ComfyUI 找不到這個工作。可從短片紀錄繼續。")
         with lock:
             stored = {j["id"]: j for j in load_json(JOBS_PATH, [])}
             stored.update({j["id"]: j for j in pending})
             jobs = sorted(stored.values(), key=lambda j: -j["created"])
             save_json(JOBS_PATH, jobs)
+        for job in joins:
+            JOINING_JOBS.add(job["id"])
+            threading.Thread(target=join_worker, args=(cfg, dict(job)), daemon=True).start()
     stats = load_json(STATS_PATH, DEFAULT_STATS)
     for job in jobs:
         if job["status"] in ("queued", "running"):
@@ -1613,7 +1810,8 @@ def join_worker(cfg, job):
         update = {"status": "done", "full_video": finish_extend(cfg, job)}
     except Exception as e:
         update = {"status": "done", "join_error": f"接回原片失败：{e}"}
-    with lock:
+    with REFRESH_LOCK, lock:
+        JOINING_JOBS.discard(job["id"])
         jobs = load_json(JOBS_PATH, [])
         for j in jobs:
             if j["id"] == job["id"]:
@@ -1658,13 +1856,31 @@ AGENT_REVISE = """下面是目前这支短片的规划 JSON。使用者想修改
 
 目前的规划：
 {plan}"""
-AGENT_LOCK = threading.Lock()
+AGENT_LOCK = threading.RLock()
 REFRESH_LOCK = threading.Lock()
+JOINING_JOBS = set()
+AGENT_ACTIVE = set()
+AGENT_WORKING = {"queued", "planning", "generating"}
 AGENT_CANCEL = set()
+AGENT_PLAN_PROGRESS = {}
 
 
 def agent_runs():
     return load_json(AGENT_PATH, [])
+
+
+def agent_runs_status():
+    with AGENT_LOCK:
+        runs = agent_runs()
+        for run in runs:
+            active = run["id"] in AGENT_ACTIVE
+            if run["status"] in AGENT_WORKING and not active:
+                run.update(status="interrupted", error="Toybox 上次執行已中斷。")
+            run["can_resume"] = not active and run["status"] != "done" and bool(run.get("plan"))
+            progress = AGENT_PLAN_PROGRESS.get(run["id"])
+            if run["status"] == "planning" and progress:
+                run["plan_progress"] = dict(progress, observed_at=time.time())
+    return runs
 
 
 def agent_update(run_id, **fields):
@@ -1687,30 +1903,41 @@ def agent_log(run_id, text):
         save_json(AGENT_PATH, runs)
 
 
-def agent_chat(cfg, system, parts):
-    """The planner: OpenAI-compatible (local MoE) or Gemini (key read from a file at call time)."""
+def agent_chat(cfg, system, parts, *, on_event=None, diagnostics=None):
     ag = cfg["agent"]
-    knobs = {"temperature": float(ag["temperature"]), "top_p": 0.9, "max_length": 4096}
+    max_tokens = int(ag.get("max_tokens", DEFAULT_CONFIG["agent"]["max_tokens"]))
+    knobs = {"temperature": float(ag["temperature"]), "top_p": 0.9, "max_length": max_tokens}
     if ag.get("provider") == "gemini":
-        key_file = Path(ag.get("gemini_key_file") or "")
-        key = key_file.read_text(encoding="utf-8").strip() if key_file.is_file() else cfg["rewriter"]["gemini"].get("api_key", "")
-        return rewrite_gemini({"api_key": key, "model": ag.get("gemini_model")}, knobs, system, parts, max_tokens=8192)
-    return rewrite_openai({"base_url": ag["base_url"], "api_key": "", "model": ag.get("model")}, knobs, system, parts,
-                          max_tokens=4096)
+        return rewrite_gemini(model_endpoint(cfg, "agent", "gemini"), knobs, system, parts, max_tokens=8192)
+    complete = lmstudio_plan if ag.get("lmstudio_no_thinking") else rewrite_openai
+    return complete(ag["openai"], knobs, system, parts, max_tokens=max_tokens,
+                    stream=ag.get("stream", False), on_event=on_event, diagnostics=diagnostics)
 
 
 def parse_contract(text):
-    text = re.sub(r"^```\w*\n|\n```$", "", (text or "").strip())
+    if not text:
+        return None, "模型沒有回傳規劃正文"
     m = re.search(r"\{.*\}", text, flags=re.S)
     if not m:
-        return None
+        return None, "正文缺少完整的 JSON 物件"
     try:
-        return json.loads(m.group(0))
-    except ValueError:
+        return json.loads(m.group(0)), None
+    except json.JSONDecodeError as first:
         try:  # the most common small-model slip: a trailing comma before } or ]
-            return json.loads(re.sub(r",\s*([}\]])", r"\1", m.group(0)))
-        except ValueError:
-            return None
+            return json.loads(re.sub(r",\s*([}\]])", r"\1", m.group(0))), None
+        except json.JSONDecodeError:
+            return None, f"JSON 第 {first.lineno} 行第 {first.colno} 欄無法解析（{first.msg}）"
+
+
+def plan_response_error(error, diagnostics, text):
+    if diagnostics.get("finish_reason") == "length":
+        limit = diagnostics["max_tokens"]
+        if not text and diagnostics.get("reasoning"):
+            return f"模型思考用完 {limit:,} 個 token，未回傳規劃正文。請關閉思考或提高規劃輸出上限。"
+        return f"規劃達到 {limit:,} 個 token 的輸出上限。{error}。請提高規劃輸出上限。"
+    if not text and diagnostics.get("reasoning"):
+        return "模型只回傳思考內容。請關閉思考後重新規劃。"
+    return error
 
 
 def spoken(seg):
@@ -1757,7 +1984,7 @@ def check_contract(plan, labels, total):
     return plan, errors, fixes
 
 
-def agent_plan(cfg, run, revise=None):
+def agent_plan(cfg, run, revise=None, *, on_event=None):
     """One planning call (+ at most one correction call). Returns the checked plan."""
     labels = [f"图片{i}" for i in range(1, len(run["images"]) + 1)]
     total = int(run["total"])
@@ -1775,21 +2002,31 @@ def agent_plan(cfg, run, revise=None):
     else:
         parts.append(("text", f"指示：{run['instruction']}"))
     t0 = time.time()
-    raw = agent_chat(cfg, system, parts)
-    plan = parse_contract(raw)
-    errors = ["输出不是合法的 JSON"] if plan is None else check_contract(plan, labels, total)[1]
+    diagnostics = {}
+    raw = agent_chat(cfg, system, parts, on_event=on_event, diagnostics=diagnostics)
+    plan, parse_error = parse_contract(raw)
+    if plan is None:
+        detail = plan_response_error(parse_error, diagnostics, raw)
+        if diagnostics.get("finish_reason") == "length" or not raw:
+            raise RuntimeError(detail)
+        errors = [detail]
+    else:
+        errors = check_contract(plan, labels, total)[1]
     rounds = 1
     if errors:  # one correction round with the exact problems, like T8's correction_messages
         agent_log(run["id"], "契约检查没过，打回修正：" + "；".join(errors))
         fix = parts + [("text", "你上一版的输出：\n" + raw[:6000] + "\n\n有这些问题，只修正它们，输出完整 JSON：\n- "
                         + "\n- ".join(errors))]
-        raw2 = agent_chat(cfg, system, fix)
-        plan2 = parse_contract(raw2)
+        diagnostics = {}
+        raw2 = agent_chat(cfg, system, fix, on_event=on_event, diagnostics=diagnostics)
+        plan2, parse_error = parse_contract(raw2)
         rounds = 2
         if plan2 is not None:
-            plan, raw = plan2, raw2
-    if plan is None:
-        raise RuntimeError("规划模型没有给出合法的 JSON：" + raw[:300])
+            plan = plan2
+        elif plan is None:
+            raise RuntimeError(f"规划模型两轮都未返回合法 JSON。第二轮：{plan_response_error(parse_error, diagnostics, raw2)}")
+        else:
+            agent_log(run["id"], f"修正回复无法使用，沿用初稿。{plan_response_error(parse_error, diagnostics, raw2)}")
     plan, errors, fixes = check_contract(plan, labels, total)
     return plan, {"seconds": round(time.time() - t0, 1), "rounds": rounds, "errors": errors, "fixes": fixes}
 
@@ -1820,6 +2057,101 @@ def segment_prompt(plan, k):
     return "\n".join(lines)
 
 
+def agent_output_prefix(attempt):
+    return f"H3Toybox/agent_{uuid.UUID(attempt).hex}"
+
+
+def agent_saved_video(job):
+    """Recover a finalized MP4 from Colab's persistent ComfyUI output directory."""
+    candidates = [job["video"]] if job.get("video") else []
+    if attempt := job.get("agent_attempt"):
+        prefix = agent_output_prefix(attempt)
+        for path in sorted((DATA / "output").glob(f"{prefix}_?????_.mp4"), reverse=True):
+            candidates.append({"filename": path.name, "subfolder": "H3Toybox", "type": "output"})
+    for video in candidates:
+        path = local_comfy_video(video)
+        if path and agent_video_complete(path, job["seconds"]):
+            return video
+    return None
+
+
+def agent_video_complete(path, seconds):
+    if not path.is_file():
+        return False
+    try:
+        last_frame(path, min_duration=seconds - 1)
+    except (ValueError, IndexError, OSError, av.error.FFmpegError):
+        return False
+    return True
+
+
+def agent_segment_job(segment):
+    job_id, attempt = segment.get("job"), segment.get("attempt")
+    return next((j for j in load_json(JOBS_PATH, []) if j["id"] == job_id
+                 or (attempt and j.get("agent_attempt") == attempt)), None)
+
+
+def recover_agent_job(cfg, job):
+    """Attach to a live prompt or recover its output. A failed lookup leaves the job retryable."""
+    with REFRESH_LOCK:
+        job_id = job["id"]
+        if job_id in JOINING_JOBS:
+            return job
+
+        full = f"{job_id}_full.mp4"
+        if job.get("extend") and agent_video_complete(OUTPUTS / full, job["seconds"]):
+            job.update(status="done", full_video=full, join_error=None)
+            save_job(job)
+            return job
+
+        attempt = job.get("agent_attempt")
+        prefix = agent_output_prefix(attempt) if attempt else None
+
+        def matches(item):
+            return item[1] == job_id or (prefix and
+                item[2].get("sv", {}).get("inputs", {}).get("filename_prefix") == prefix)
+
+        queue = comfy(cfg, "/queue")
+        active = next((item for key in ("queue_running", "queue_pending")
+                       for item in queue.get(key, []) if matches(item)), None)
+        if active:
+            job.update(id=active[1], status="queued")
+        else:
+            entry = history_entry(cfg, job_id)
+            video = saved_video(entry) if entry and entry["status"].get("status_str") != "error" else None
+            video = video or agent_saved_video(job)
+            if not video and job["status"] == "submitting" and attempt:
+                # Older ComfyUI may allocate an ID even when the submitter supplies one.
+                history = comfy(cfg, "/history?max_items=50")
+                for other_id, other in reversed(list(history.items())):
+                    if matches(other["prompt"]) and other["status"].get("status_str") != "error":
+                        video = saved_video(other)
+                        if video:
+                            job["id"] = other_id
+                            break
+            if not video:
+                if (job["status"] == "done" and job.get("video") and not job.get("extend")
+                        and not local_comfy_video(job["video"])):
+                    return job  # A desktop ComfyUI can still serve a completed file after clearing history.
+                job.update(status="error", error="這個 ComfyUI 工作已無法接回。")
+                save_job(job)
+                return None
+            job.update(video=video, status="joining" if job.get("extend") else "done", join_error=None)
+        job.pop("error", None)
+        save_job(job, job_id)
+        return job
+
+
+def agent_segment_asset(segment):
+    asset_id = segment.get("asset")
+    if not asset_id:
+        return None
+    item = next((i for i in library_index() if i["id"] == asset_id), None)
+    if item and (LIBRARY / item["file"]).is_file():
+        return item
+    return None
+
+
 def wait_job(cfg, job_id, run_id):
     while True:
         if run_id in AGENT_CANCEL:
@@ -1830,25 +2162,42 @@ def wait_job(cfg, job_id, run_id):
         if job["status"] == "error":
             raise RuntimeError(job.get("error") or "生成失败")
         if job["status"] == "done":
+            if job.get("join_error"):
+                raise RuntimeError(job["join_error"])
             return job
         time.sleep(4)
 
 
-def agent_worker(cfg, run_id, start=0, revise=None):
+def agent_worker(cfg, run_id, revise=None, *, resume=False):
     try:
-        run = next(r for r in agent_runs() if r["id"] == run_id)
+        run = agent_runs_get(run_id)
         cfg = copy.deepcopy(cfg)
         cfg["agent"]["provider"] = run.get("planner") or cfg["agent"]["provider"]
+        start = 0
         if revise is not None or not run.get("plan"):
+            progress = {
+                "started_at": time.time(),
+                "stream": cfg["agent"]["provider"] == "openai" and cfg["agent"].get("stream", False),
+            }
+            with AGENT_LOCK:
+                AGENT_PLAN_PROGRESS[run_id] = progress
+
+            def record_event():
+                with AGENT_LOCK:
+                    now = time.time()
+                    progress.setdefault("first_event_at", now)
+                    progress["last_event_at"] = now
+
             agent_update(run_id, status="planning")
-            plan, meta = agent_plan(cfg, run, revise)
+            plan, meta = agent_plan(cfg, run, revise, on_event=record_event)
             if revise is not None:  # first segment whose contract changed; everything after it re-chains
                 old = run.get("plan") or {}
                 same_bible = old.get("bible") == plan.get("bible")
-                start = 0
                 if same_bible:
                     olds = old.get("segments") or []
                     while start < min(len(olds), len(plan["segments"])) and olds[start] == plan["segments"][start]:
+                        if run["segments"][start]["status"] != "done" or not agent_segment_asset(run["segments"][start]):
+                            break
                         start += 1
                 agent_log(run_id, f"修改：{revise} → 从第 {start + 1} 段开始重做")
             segs = (run.get("segments") or [])[:start] + [{"status": "waiting"} for _ in plan["segments"][start:]]
@@ -1856,8 +2205,15 @@ def agent_worker(cfg, run_id, start=0, revise=None):
             agent_log(run_id, f"规划完成（{meta['seconds']} 秒，{meta['rounds']} 轮）" +
                       (f"；仍有提醒：{'；'.join(meta['errors'])}" if meta["errors"] else ""))
         plan = run["plan"]
-        prev_asset = run["segments"][start - 1].get("asset") if start > 0 else None
+        segs = run["segments"]
+        if resume:
+            while start < len(segs) and segs[start]["status"] == "done" and agent_segment_asset(segs[start]):
+                start += 1
+            agent_log(run_id, f"沿用已存規劃，從第 {start + 1} 段繼續" if start < len(segs) else "沿用已完成段落")
+        prev_asset = segs[start - 1].get("asset") if start else None
         for k in range(start, len(plan["segments"])):
+            if run_id in AGENT_CANCEL:
+                raise RuntimeError("已停止")
             seg = plan["segments"][k]
             tray = [{"id": aid, "use_audio": True, "extend": False} for aid in run["images"]]
             if prev_asset and run.get("chain", True):
@@ -1865,30 +2221,88 @@ def agent_worker(cfg, run_id, start=0, revise=None):
             req = {"mode": "ref", "prompt": segment_prompt(plan, k), "tray": tray, "seconds": seg["seconds"],
                    "aspect": run["aspect"], "resolution": run["resolution"], "intensity": run.get("intensity", "off"),
                    "skill": run.get("skill", ""), "fast": True, "seed": None}
-            segs = agent_runs_get(run_id)["segments"]
-            segs[k] = {"status": "rewriting", "prompt": req["prompt"]}
-            agent_update(run_id, segments=segs)
-            req["final_prompt"] = rewrite(cfg, req)["prompt"]
-            job = generate(cfg, req)
-            segs[k].update(status="generating", job=job["id"])
-            agent_update(run_id, segments=segs)
-            job = wait_job(cfg, job["id"], run_id)
-            item = add_output_to_library(cfg, job["id"], run.get("folder"))
+            checkpoint = segs[k]
+            old_job = agent_segment_job(checkpoint) if resume else None
+            saved_req = checkpoint.get("request")
+            # If an earlier clip was regenerated, rebuild dependent prompts against the new extension source.
+            if saved_req and saved_req["tray"] == tray:
+                req = dict(saved_req)
+            elif old_job and old_job.get("tray") == tray and old_job.get("final_prompt") is not None:
+                req.update(final_prompt=old_job["final_prompt"], seed=old_job["seed"])
+            elif old_job:
+                old_job = None
+            job = None
+            item = None
+            if old_job:
+                item = next((i for i in library_index() if i.get("from_job") == old_job["id"]
+                             and (LIBRARY / i["file"]).is_file()), None)
+                job = old_job if item else recover_agent_job(cfg, old_job)
+            if job and not item:
+                checkpoint.update(status="generating", job=job["id"])
+                agent_update(run_id, segments=segs)
+                job = wait_job(cfg, job["id"], run_id)
+                try:
+                    item = add_output_to_library(cfg, job["id"], run.get("folder"), reuse=True)
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:
+                        raise
+                except FileNotFoundError:
+                    pass
+            if not item:
+                if "final_prompt" not in req:
+                    segs[k] = {"status": "rewriting", "prompt": req["prompt"]}
+                    agent_update(run_id, segments=segs)
+                    req["final_prompt"] = rewrite(cfg, req)["prompt"]
+                if req["seed"] is None:
+                    req["seed"] = random.randint(0, 2**48)
+                attempt = str(uuid.uuid4())
+                segs[k] = {"status": "generating", "prompt": req["prompt"], "request": req, "attempt": attempt}
+                agent_update(run_id, segments=segs)
+                if run_id in AGENT_CANCEL:
+                    raise RuntimeError("已停止")
+                job = generate(cfg, req, attempt=attempt)
+                segs[k]["job"] = job["id"]
+                agent_update(run_id, segments=segs)
+                job = wait_job(cfg, job["id"], run_id)
+                item = add_output_to_library(cfg, job["id"], run.get("folder"), reuse=True)
             prev_asset = item["id"]
-            segs[k].update(status="done", asset=item["id"], video=job.get("full_video") or None)
+            segs[k].update(status="done", job=job["id"], asset=prev_asset, video=job.get("full_video"))
             agent_update(run_id, segments=segs)
-        last = agent_runs_get(run_id)["segments"][-1]
-        final_job = next((j for j in load_json(JOBS_PATH, []) if j["id"] == last.get("job")), {})
-        agent_update(run_id, status="done", final={"full_video": final_job.get("full_video"), "video": final_job.get("video")})
+        last = segs[-1]
+        final_job = agent_segment_job(last) or {}
+        item = agent_segment_asset(last)
+        agent_update(run_id, status="done", final={"full_video": final_job.get("full_video"),
+                     "video": final_job.get("video"), "asset_file": item["file"] if item else None})
         agent_log(run_id, "完成 🎬")
     except Exception as e:
         agent_update(run_id, status="error", error=f"{type(e).__name__}: {e}")
     finally:
-        AGENT_CANCEL.discard(run_id)
+        with AGENT_LOCK:
+            AGENT_PLAN_PROGRESS.pop(run_id, None)
+            AGENT_CANCEL.discard(run_id)
+            AGENT_ACTIVE.discard(run_id)
 
 
 def agent_runs_get(run_id):
-    return next(r for r in agent_runs() if r["id"] == run_id)
+    run = next((r for r in agent_runs() if r["id"] == run_id), None)
+    if run is None:
+        raise ValueError("找不到這支短片")
+    return run
+
+
+def launch_agent(cfg, run_id, status, **kwargs):
+    with AGENT_LOCK:
+        if run_id in AGENT_ACTIVE:
+            raise ValueError("這支短片還在做，請等它結束")
+        run = agent_update(run_id, status=status, error=None)
+        AGENT_ACTIVE.add(run_id)
+        try:
+            threading.Thread(target=agent_worker, args=(cfg, run_id), kwargs=kwargs, daemon=True).start()
+        except RuntimeError as e:
+            AGENT_ACTIVE.discard(run_id)
+            agent_update(run_id, status="error", error=str(e))
+            raise
+        return run
 
 
 def agent_start(cfg, b):
@@ -1909,18 +2323,23 @@ def agent_start(cfg, b):
         runs = agent_runs()
         runs.insert(0, run)
         save_json(AGENT_PATH, runs)
-    threading.Thread(target=agent_worker, args=(cfg, run_id), daemon=True).start()
-    return run
+        return launch_agent(cfg, run_id, "queued")
 
 
 def agent_revise(cfg, b):
-    run = agent_runs_get(b["id"])
-    if run["status"] in ("planning", "generating"):
-        raise ValueError("这支短片还在做，等它好了再改（或先停止）")
-    if not run.get("plan"):
-        raise ValueError("还没有规划可以改")
-    threading.Thread(target=agent_worker, args=(cfg, run["id"]), kwargs={"revise": b["message"]}, daemon=True).start()
-    return agent_update(run["id"], status="planning")
+    with AGENT_LOCK:
+        run = agent_runs_get(b["id"])
+        if not run.get("plan"):
+            raise ValueError("还没有规划可以改")
+        return launch_agent(cfg, run["id"], "planning", revise=b["message"])
+
+
+def agent_resume(cfg, b):
+    with AGENT_LOCK:
+        run = agent_runs_get(b["id"])
+        if not run.get("plan") or run["status"] == "done":
+            raise ValueError("这支短片没有可继续的段落")
+        return launch_agent(cfg, run["id"], "generating", resume=True)
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1970,7 +2389,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/jobs":
                 return self.send_json(refresh_jobs(cfg))
             if url.path == "/api/agent/runs":
-                return self.send_json(agent_runs())
+                return self.send_json(agent_runs_status())
             if url.path == "/api/config":
                 wf = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
                 loras = [{"id": k, "name": v["inputs"]["lora_name"], "strength": v["inputs"]["strength_model"]}
@@ -2017,7 +2436,9 @@ class Handler(BaseHTTPRequestHandler):
                 b = self.body_json()
                 return self.send_json(move_assets(b["ids"], b.get("folder")))
             if url.path == "/api/rewriter/test":
-                return self.send_json(test_rewriter(cfg, self.body_json()))
+                return self.send_json(test_model_endpoint(cfg, self.body_json(), "rewriter"))
+            if url.path == "/api/agent/test":
+                return self.send_json(test_model_endpoint(cfg, self.body_json(), "agent"))
             if url.path == "/api/rewrite":
                 b = self.body_json()
                 if b.get("mode") == "image":
@@ -2033,8 +2454,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(agent_start(cfg, self.body_json()))
             if url.path == "/api/agent/revise":
                 return self.send_json(agent_revise(cfg, self.body_json()))
+            if url.path == "/api/agent/resume":
+                return self.send_json(agent_resume(cfg, self.body_json()))
             if url.path == "/api/agent/stop":
-                AGENT_CANCEL.add(self.body_json()["id"])
+                run_id = self.body_json()["id"]
+                with AGENT_LOCK:
+                    if run_id in AGENT_ACTIVE:
+                        AGENT_CANCEL.add(run_id)
                 return self.send_json({"ok": True})
             if url.path == "/api/jobs/delete":
                 job_id = self.body_json()["id"]
