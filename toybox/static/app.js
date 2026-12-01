@@ -24,7 +24,7 @@ const PICTURE_TRAY = new Set(["image", "agent"]);
 
 const state = {
   library: [], folders: [], folder: null, tray: [], libKind: "all", mode: "ref", first: null, last: null,
-  aspect: "auto", resolution: "720P", intensity: "off", imageSize: "1.3K", top: "video", videoMode: "ref",
+  aspect: "auto", resolution: "720P", intensity: "off", imageSize: "2K", top: "video", videoMode: "ref",
   config: null, rewriteSig: null, busy: false, jobs: [], seenStatus: {}, videoTab: {},
 };
 
@@ -475,9 +475,11 @@ const INTENSITY = { off: "文戏", low: "动作·低", mid: "动作·中", high:
 function viewUrl(v) { return `api/view?filename=${encodeURIComponent(v.filename)}&subfolder=${encodeURIComponent(v.subfolder || "")}&type=${v.type || "output"}`; }
 
 function jobMedia(j) {
-  if (j.mode === "image" && j.status === "done" && j.image) {
+  if (j.mode === "image" && j.status === "done" && (j.image_file || j.image)) {
     const cheer = state.cheer?.has(j.id) ? `<img class="cheer" src="static/img/cheer.png" alt="">` : "";
-    return `<div class="media">${cheer}<a href="${viewUrl(j.image)}" target="_blank"><img class="result" src="${viewUrl(j.image)}" alt=""></a></div>`;
+    // image-API pictures are saved under outputs/; older ones were made by ComfyUI
+    const src = j.image_file ? `outputs/${encodeURIComponent(j.image_file)}` : viewUrl(j.image);
+    return `<div class="media">${cheer}<a href="${src}" target="_blank"><img class="result" src="${src}" alt=""></a></div>`;
   }
   if (j.status === "done" && (j.video || j.full_video)) {
     const tabs = [];
@@ -526,9 +528,9 @@ function renderJobs() {
       <div class="jmeta"><span class="st ${j.status}">${STATUS[j.status]}</span>
         <span class="task">${TASK_NAME[j.task] || "参考"}${j.extend ? "＋延伸" : ""}</span>
         <span>${j.width ? `${j.width}×${j.height}` : `${j.aspect} ${j.resolution}`}</span>
-        ${j.mode === "image" ? `<span>${(j.refs || []).length} 张参考</span>` :
+        ${j.mode === "image" ? `<span>${(j.refs || []).length} 张参考</span>${j.model ? `<span>${esc(j.model)}</span>` : ""}` :
           `<span>${j.seconds}s</span><span>${INTENSITY[j.intensity] || j.intensity}</span>${skill ? `<span>${esc(skill)}</span>` : ""}`}
-        <span>seed ${j.seed}</span><span>${new Date(j.created * 1000).toLocaleString()}</span></div>
+        ${j.seed != null ? `<span>seed ${j.seed}</span>` : ""}<span>${new Date(j.created * 1000).toLocaleString()}</span></div>
       <div class="jprompt" title="${esc(j.prompt)}">${esc(j.prompt)}</div>
       ${j.error ? `<div class="error">${esc(j.error)}</div>` : ""}${j.join_error ? `<div class="error">${esc(j.join_error)}</div>` : ""}
       <div class="jactions">
@@ -562,7 +564,10 @@ function schedulePoll(active) {
 }
 
 function reuseJob(job) {
-  if (job.mode === "image") { state.imageSize = job.image_size || state.imageSize; setTop("image"); }
+  if (job.mode === "image") {
+    if ((state.config.image_sizes || []).includes(job.image_size)) state.imageSize = job.image_size;
+    setTop("image");
+  }
   else { state.videoMode = job.mode || "ref"; setTop("video"); }
   $("#prompt").value = job.prompt;
   state.tray = (job.tray || []).filter(t => assetById(t.id));
@@ -571,7 +576,7 @@ function reuseJob(job) {
   state.aspect = job.aspect; state.resolution = job.resolution; state.intensity = job.intensity;
   $("#seconds").value = job.seconds; $("#secondsVal").textContent = job.seconds;
   $("#skill").value = job.skill || "";
-  $("#seed").value = job.seed;
+  $("#seed").value = job.seed ?? "";
   syncSegs();
   renderTray(); renderSlots(); renderLibrary();
   $("#rewriteText").value = job.final_prompt;
@@ -709,14 +714,25 @@ function syncSegs() {
 }
 
 const GEMINI_DEFAULTS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"];
+// suggestions for the 🖼 picture API (the 🔍 验证 button adds whatever the account really lists)
+const IMAGE_DEFAULTS = {
+  gemini: ["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image", "gemini-3-pro-image"],
+  openai: ["gpt-image-2.5-flare", "gpt-image-2.5-sunburst"],
+};
+
+function modelDefaults(fieldset, provider) {
+  if (fieldset.id === "cfgImageSettings") return IMAGE_DEFAULTS[provider];
+  return provider === "gemini" ? GEMINI_DEFAULTS : [];
+}
 
 function setDatalist(list, names) {
   list.innerHTML = [...new Set(names)].map(n => `<option value="${esc(n)}">`).join("");
 }
 
-function showProvider(p) {
-  for (const r of document.querySelectorAll("[name=provider]")) r.checked = r.value === p;
-  for (const el of $("#cfgRewriterSettings").querySelectorAll(".prov-panel")) el.classList.toggle("on", el.dataset.panel === p);
+// the radio group (name) and panels inside one settings fieldset
+function showProvider(p, fieldsetId = "#cfgRewriterSettings", name = "provider") {
+  for (const r of document.querySelectorAll(`[name=${name}]`)) r.checked = r.value === p;
+  for (const el of $(fieldsetId).querySelectorAll(".prov-panel")) el.classList.toggle("on", el.dataset.panel === p);
 }
 
 function keyPlaceholder(el, has) {
@@ -733,7 +749,7 @@ function setupRemotePanels(fieldset, config) {
     $("[data-model]", panel).value = profile.model || "";
     const url = $("[data-base-url]", panel);
     if (url) url.value = profile.base_url || "";
-    setDatalist($("datalist", panel), provider === "gemini" ? GEMINI_DEFAULTS : []);
+    setDatalist($("datalist", panel), modelDefaults(fieldset, provider));
     $(".vres", panel).textContent = "";
     $(".vres", panel).className = "vres";
   }
@@ -756,6 +772,8 @@ async function openSettings() {
   $("#cfgAgentMaxTokens").value = c.agent.max_tokens;
   $("#cfgAgentLmStudio").checked = c.agent.lmstudio_no_thinking;
   showProvider(rw.provider || "gemini");
+  setupRemotePanels($("#cfgImageSettings"), c.image);
+  showProvider(c.image.provider || "gemini", "#cfgImageSettings", "imgProvider");
   $("#cfgUrl").value = c.comfy_url;
   $("#cfgLoras").innerHTML = lora_nodes.map(l => `
     <div class="lora-row"><span class="lname" title="${esc(l.name)}">${esc(l.name)} <span class="hint">×${(+l.strength).toFixed(2)}</span></span>
@@ -784,16 +802,18 @@ function remoteProfiles(fieldset) {
 async function verifyProvider(panel) {
   const provider = panel.dataset.panel;
   const planner = panel.closest("#cfgAgentSettings") !== null;
+  const fieldset = panel.closest("fieldset");
+  const route = planner ? "api/agent/test" : fieldset.id === "cfgImageSettings" ? "api/image/test" : "api/rewriter/test";
   const out = $(".vres", panel);
   out.className = "vres"; out.textContent = "连接中…";
   try {
-    const r = await api(planner ? "api/agent/test" : "api/rewriter/test", {
+    const r = await api(route, {
       provider, conf: providerForm(panel), stream: planner && $("#cfgAgentStream").checked,
       lmstudio_no_thinking: planner && $("#cfgAgentLmStudio").checked,
     });
     out.className = "vres ok";
     out.textContent = `✅ 端点活着（${(r.ms / 1000).toFixed(1)} 秒，回复“${r.reply}”）` + (r.models.length ? `，列表抓到 ${r.models.length} 个模型` : "");
-    if (r.models.length) setDatalist($("datalist", panel), (provider === "gemini" ? GEMINI_DEFAULTS : []).concat(r.models));
+    if (r.models.length) setDatalist($("datalist", panel), modelDefaults(fieldset, provider).concat(r.models));
   } catch (e) {
     out.className = "vres bad"; out.textContent = "❌ " + e.message;
   }
@@ -806,6 +826,9 @@ async function saveSettings() {
     provider, max_length: +$("#cfgMaxLen").value, temperature: +$("#cfgTemp").value, top_p: +$("#cfgTopP").value,
     image_side: +$("#cfgSide").value,
     ...remoteProfiles($("#cfgRewriterSettings")),
+  });
+  Object.assign(c.image, remoteProfiles($("#cfgImageSettings")), {
+    provider: document.querySelector("[name=imgProvider]:checked")?.value || "gemini",
   });
   Object.assign(c.agent, remoteProfiles($("#cfgAgentSettings")), {
     stream: $("#cfgAgentStream").checked,
@@ -871,6 +894,7 @@ function bind() {
 
   // settings: provider tabs, verify, clear stored keys, fast-mode hint
   $("#cfgProvider").addEventListener("change", e => showProvider(e.target.value));
+  $("#cfgImgProvider").addEventListener("change", e => showProvider(e.target.value, "#cfgImageSettings", "imgProvider"));
   $("#settings").addEventListener("click", e => {
     if (e.target.matches("[data-verify]")) verifyProvider(e.target.closest(".prov-panel"));
     if (e.target.matches("[data-clear-key]")) {

@@ -100,36 +100,21 @@ DEFAULT_CONFIG = {
         "lmstudio_no_thinking": False,
         "stream": False,
     },
-    # 🖼 图片 tab: Qwen-Image 2.1 with ComfyUI's own template wiring (TextEncodeQwenImage21 + KSampler, cfg 1)
+    # 🖼 图片 tab: remote image APIs only. gemini = Gemini Interactions API; openai = OpenAI-compatible /images
     "image": {
-        # qwen = Qwen-Image 2.1 (desktop); ph3 = P-H3-Image, a LoRA on the H3 model (Colab: +10 GB instead of +20 GB)
-        "engine": "qwen",
-        "ph3": {
-            "unet": "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors",
-            "lora": "p-h3-image_lora_bf16.safetensors",
-            "clip": "p-h3-image_text_encoder_int8_convrot.safetensors",
-            "vae": "p-h3-image_vae_int8_convrot.safetensors",
-            "sigmas": "1.0, 0.984753, 0.967905, 0.951688, 0.925372, 0.881923, 0.810083, 0.528718, 0.0",
-            "spec": str(ROOT / "guides" / "p_h3_image_spec.txt"),
-        },
-        "unet": "qwen_image_2.1_int8_convrot.safetensors",
-        "clip": "qwen3vl_8b_int8_convrot.safetensors",
-        "vae": "qwen_image_2.1_vae_bf16.safetensors",
-        "steps": 25,
-        "cfg": 1.0,
-        "spec_t2i": str(ROOT / "guides" / "qwen_image_2.1_t2i_spec.txt"),
-        "spec_edit": str(ROOT / "guides" / "qwen_image_2.1_edit_spec.txt"),
+        "provider": "gemini",
+        "gemini": {"api_key": "", "model": "gemini-nano-banana-2.1"},
+        "openai": {"base_url": "https://api.openai.com/v1", "api_key": "", "model": "gpt-image-2.5-flare"},
     },
 }
-# long side of a generated picture, per size button
-IMAGE_SIZES = {"1K": 1024, "1.3K": 1344, "1.6K": 1664, "2K": 2048, "2.7K": 2720}  # P-H3 is best at 2K+
+# picture size buttons (Gemini image_size; the OpenAI-compatible size follows the aspect ratio)
+IMAGE_SIZES = {"1K": 1024, "2K": 2048, "4K": 4096}
 
 # Node ids in WF.json that the server rewires
 N_COND, N_SAMPLER, N_SCHED, N_SHIFT, N_BRIDGE, N_CHUNK = "265", "397", "261", "333", "402", "401"
 N_VAE, N_AVAE, N_CLIP, N_LEN, N_SECONDS = "36", "37", "38", "250", "259"
 N_DECODE, N_ADECODE = "253", "254"
 PREVIEW_ONLY = ("329", "364", "51", "252")  # preview override + VHS + sample inputs
-N_IMG_ENC, N_IMG_SAMPLER, N_IMG_SAVE = "ienc", "isamp", "isave"  # node ids of the 🖼 图片 graph
 
 SYSTEM_REF = (
     "You enhance prompts for reference-conditioned video and audio generation (Ref2VA). "
@@ -190,6 +175,8 @@ API_KEYS = (
     ("rewriter", "openai", "openai"),
     ("agent", "gemini", "agent_gemini"),
     ("agent", "openai", "agent_openai"),
+    ("image", "gemini", "image_gemini"),
+    ("image", "openai", "image_openai"),
 )
 CONFIG_LOCK = threading.RLock()
 
@@ -225,6 +212,17 @@ def load_config():
     if "gemini" not in saved_agent:
         agent["gemini"]["model"] = saved_agent.get("gemini_model", agent["gemini"]["model"])
         agent["gemini"]["api_key"] = secrets.get("agent_gemini", cfg["rewriter"]["gemini"]["api_key"])
+    # 🖼 picture API: until it has its own key, reuse the rewriter's (one Google / OpenAI key usually covers both).
+    # Older configs hold the local engines' settings; only the API profiles remain.
+    image = cfg["image"]
+    for key in ("engine", "ph3", "unet", "clip", "vae", "steps", "cfg", "spec_t2i", "spec_edit", "installed"):
+        image.pop(key, None)
+    if image.get("provider") not in ("gemini", "openai"):
+        image["provider"] = "gemini"
+    if "image_gemini" not in secrets:
+        image["gemini"]["api_key"] = cfg["rewriter"]["gemini"]["api_key"]
+    if "image_openai" not in secrets:
+        image["openai"]["api_key"] = cfg["rewriter"]["openai"]["api_key"]
     return cfg
 
 
@@ -462,7 +460,7 @@ class Monitor(threading.Thread):
                 if node is None:
                     st["done"] = True
             elif kind == "progress":
-                if data.get("node") in (N_SAMPLER, N_IMG_SAMPLER):
+                if data.get("node") == N_SAMPLER:
                     st["max"] = data.get("max", 0)
                     if not st["steps"] or st["steps"][-1][1] != data.get("value"):
                         st["steps"].append((now, data.get("value")))
@@ -667,12 +665,14 @@ def add_output_to_library(cfg, job_id, folder=None, *, reuse=False):
     job = next((j for j in load_json(JOBS_PATH, []) if j["id"] == job_id), None)
     if not job or job.get("status") != "done":
         raise ValueError("这个工作还没有完成的视频")
-    if reuse or job.get("image"):
+    if reuse or job.get("image") or job.get("image_file"):
         # 🎬 变成视频 and ＋加入素材库 on the same picture must not stack up copies in the library
         known = next((i for i in library_index() if i.get("from_job") == job_id and (LIBRARY / i["file"]).is_file()), None)
         if known:
             return known
-    if job.get("image"):
+    if job.get("image_file"):  # a picture from the image API, saved under OUTPUTS
+        return add_asset(cfg, job["image_file"], (OUTPUTS / job["image_file"]).read_bytes(), folder, from_job=job_id)
+    if job.get("image"):  # a picture made by ComfyUI before the image APIs
         tmp = OUTPUTS / f"_lib_{job_id}.png"
         comfy_download(cfg, job["image"], tmp)
         body = tmp.read_bytes()
@@ -1219,6 +1219,18 @@ def test_model_endpoint(cfg, body, section):
     ping = [("text", "Reply with the single word OK.")]
     t0 = time.time()
     models = []
+    if section == "image":  # a test picture would cost money: listing the models proves the address and key
+        if provider == "gemini":
+            if not conf.get("api_key"):
+                raise ValueError("还没有填 Gemini API 密钥")
+            listed = http_json(f"{GEMINI_BASE}/models?pageSize=200", headers={"x-goog-api-key": conf["api_key"]}, timeout=30)
+            models = [m["name"].split("/", 1)[-1] for m in listed.get("models", [])
+                      if "image" in m["name"] or "banana" in m["name"]]
+        else:
+            headers = {"Authorization": "Bearer " + conf["api_key"]} if conf.get("api_key") else {}
+            listed = http_json(openai_images_base(conf) + "/models", headers=headers, timeout=20).get("data", [])
+            models = [m["id"] for m in listed if "image" in m["id"] or "dall" in m["id"]]
+        return {"ok": True, "reply": "OK", "ms": int((time.time() - t0) * 1000), "models": models}
     if provider == "gemini":
         reply = rewrite_gemini(conf, rw, "", ping, max_tokens=512)
         try:
@@ -1442,24 +1454,20 @@ def generate(cfg, req, *, attempt=None):
     return job
 
 
-# ---------------------------------------------------------------- 🖼 picture generation (Qwen-Image 2.1)
+# ---------------------------------------------------------------- 🖼 picture generation (remote image APIs)
+# Pictures never touch ComfyUI: the 🖼 图片 tab calls Gemini (Interactions API) or any OpenAI-compatible
+# /images endpoint in a background thread, saves the picture under OUTPUTS and serves it from there.
 
-def image_dims(aspect, size_key, refs):
-    """Picture size from the long-side button; aspect "auto" follows the first reference (1:1 without one)."""
-    long_side = IMAGE_SIZES.get(size_key, 1344)
-    if aspect == "auto":
-        a, b = (refs[0]["width"], refs[0]["height"]) if refs and refs[0].get("width") else (1, 1)
-    else:
-        a, b = ASPECTS.get(aspect, (1, 1))
-    w, h = (long_side, long_side * b / a) if a >= b else (long_side * a / b, long_side)
-    return round32(w), round32(h)
+IMAGE_ACTIVE = set()  # picture jobs whose API call is still running in this process
+GEMINI_IMAGE_REVISION = "2026-05-20"  # Api-Revision header of the Gemini Interactions API
+GEMINI_IMAGE_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
+OPENAI_IMAGE_SIZES = {"square": "1024x1024", "landscape": "1536x1024", "portrait": "1024x1536"}
+IMAGE_REF_SIDE = 2048  # long side a reference picture is shrunk to before upload
 
 
 def image_refs(req, text):
-    """Reference pictures for Qwen and the prompt with @图片N turned into Qwen's own tags.
-
-    Qwen's official edit spec: with two or more inputs the prompt must name them <image1>, <image2> ...;
-    with a single input it must not tag it at all. Without any @ mention every tray picture is used, in order."""
+    """Reference pictures for the image API, in order, and the prompt with @图片N turned into plain words
+    ("第 N 张图" / "image N"). Without any @ mention every tray picture is sent, in order."""
     index = {i["id"]: i for i in library_index()}
     tray = [t for t in req.get("tray", []) if index.get(t["id"], {}).get("kind") == "image"]
     if MENTION_RE.search(text):
@@ -1469,177 +1477,221 @@ def image_refs(req, text):
         tagged, refs = text, [index[t["id"]] for t in tray]
     if len(refs) > 9:
         raise ValueError("参考图最多 9 张")
-    if ph3_mode(load_config()):  # P-H3 reads <Picture N> itself, up to 8 pictures (image_1 = the one edited)
-        if len(refs) > 8:
-            raise ValueError("P-H3 编辑最多 8 张图（第 1 张是要改的那张）")
-        return tagged, refs
-    if len(refs) == 1:
-        word = "图片" if re.search(r"[㐀-鿿]", tagged) else "the image"
-        tagged = re.sub(r"<Picture\s+1>", word, tagged)
-    else:
-        tagged = re.sub(r"<Picture\s+(\d+)>", r"<image\1>", tagged)
+    zh = bool(re.search(r"[㐀-鿿]", tagged))
+    tagged = re.sub(r"<Picture\s+(\d+)>", lambda m: f"第 {m.group(1)} 张图" if zh else f"image {m.group(1)}", tagged)
     return tagged, refs
 
 
-def ph3_mode(cfg):
-    return cfg["image"].get("engine", "qwen") == "ph3"
+def image_aspect(aspect, refs):
+    """Aspect ratio to ask for: the chosen button, else the first reference's shape, else None (model decides)."""
+    if aspect in ASPECTS:
+        a, b = ASPECTS[aspect]
+    elif refs and refs[0].get("width") and refs[0].get("height"):
+        a, b = refs[0]["width"], refs[0]["height"]
+    else:
+        return None
+    ratio = a / b
+
+    def distance(s):
+        x, y = map(int, s.split(":"))
+        return max(ratio * y / x, x / (ratio * y))
+    return min(GEMINI_IMAGE_ASPECTS, key=distance)
 
 
-def ph3_graph(cfg, prompt, w, h, refs, seed):
-    """PrunaAI's p-h3-image_lora_* workflows: the LoRA bypass-loaded on the H3 model, SigmaShift 1/1, the 8-step
-    grid, BasicGuider, euler. Same node ids as the Qwen graph for the encoder, sampler and saver."""
-    p = cfg["image"]["ph3"]
-    g = {"iu": {"class_type": "UNETLoader", "inputs": {"unet_name": p["unet"], "weight_dtype": "default"}},
-         "ilo": {"class_type": "LoraLoaderBypassModelOnly", "inputs": {"model": ["iu", 0], "lora_name": p["lora"],
-                                                                       "strength_model": 1.0}},
-         "ish": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["ilo", 0], "shift_video": 1.0, "shift_audio": 1.0}},
-         "il": {"class_type": "CLIPLoader", "inputs": {"clip_name": p["clip"], "type": "minimax", "device": "default"}},
-         "iv": {"class_type": "VAELoader", "inputs": {"vae_name": p["vae"]}},
-         N_IMG_ENC: {"class_type": "PH3ImageConditioning", "inputs": {"clip": ["il", 0], "vae": ["iv", 0], "prompt": prompt,
-                                                                      "width": w, "height": h}},
-         "ig": {"class_type": "BasicGuider", "inputs": {"model": ["ish", 0], "conditioning": [N_IMG_ENC, 0]}},
-         "in": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
-         "is": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
-         "im": {"class_type": "ManualSigmas", "inputs": {"sigmas": p["sigmas"]}},
-         N_IMG_SAMPLER: {"class_type": "SamplerCustomAdvanced", "inputs": {
-             "noise": ["in", 0], "guider": ["ig", 0], "sampler": ["is", 0], "sigmas": ["im", 0],
-             "latent_image": [N_IMG_ENC, 1]}},
-         "id": {"class_type": "VAEDecode", "inputs": {"samples": [N_IMG_SAMPLER, 0], "vae": ["iv", 0]}},
-         N_IMG_SAVE: {"class_type": "SaveImage", "inputs": {"images": ["id", 0], "filename_prefix": "H3Toybox/img"}}}
-    for i, item in enumerate(refs, 1):  # image_1 is the picture edited, the rest are references, in order
-        g[f"ir{i}"] = {"class_type": "LoadImage", "inputs": {"image": item["comfy_name"]}}
-        g[N_IMG_ENC]["inputs"][f"images.image_{i}"] = [f"ir{i}", 0]
-    return g
+def ref_image(item, fmt):
+    """A library picture as upload bytes: EXIF-rotated, RGB, long side at most IMAGE_REF_SIDE."""
+    with Image.open(media_path(item)) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((IMAGE_REF_SIDE, IMAGE_REF_SIDE))
+        buf = io.BytesIO()
+        im.save(buf, format=fmt, **({"quality": 92} if fmt == "JPEG" else {}))
+        return buf.getvalue()
 
 
-def image_graph(cfg, prompt, w, h, refs, seed):
-    if ph3_mode(cfg):
-        return ph3_graph(cfg, prompt, w, h, refs, seed)
-    im = cfg["image"]
-    g = {"iu": {"class_type": "UNETLoader", "inputs": {"unet_name": im["unet"], "weight_dtype": "default"}},
-         "ic": {"class_type": "QwenImage21Cache", "inputs": {"model": ["iu", 0], "device": "auto", "dtype": "default"}},
-         "il": {"class_type": "CLIPLoader", "inputs": {"clip_name": im["clip"], "type": "qwen_image", "device": "default"}},
-         "iv": {"class_type": "VAELoader", "inputs": {"vae_name": im["vae"]}},
-         N_IMG_ENC: {"class_type": "TextEncodeQwenImage21", "inputs": {"clip": ["il", 0], "prompt": prompt,
-                                                                      "negative_prompt": "", "resolution": 1024,
-                                                                      "vae": ["iv", 0]}},
-         "ie": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
-         N_IMG_SAMPLER: {"class_type": "KSampler", "inputs": {
-             "model": ["ic", 0], "positive": [N_IMG_ENC, 0], "negative": [N_IMG_ENC, 1], "latent_image": ["ie", 0],
-             "seed": seed, "steps": int(im["steps"]), "cfg": float(im["cfg"]), "sampler_name": "euler",
-             "scheduler": "simple", "denoise": 1.0}},
-         "id": {"class_type": "VAEDecode", "inputs": {"samples": [N_IMG_SAMPLER, 0], "vae": ["iv", 0]}},
-         N_IMG_SAVE: {"class_type": "SaveImage", "inputs": {"images": ["id", 0], "filename_prefix": "H3Toybox/img"}}}
-    for i, item in enumerate(refs, 1):  # the encoder's dynamic input: slot N must carry reference N
-        g[f"ir{i}"] = {"class_type": "LoadImage", "inputs": {"image": item["comfy_name"]}}
-        g[N_IMG_ENC]["inputs"][f"images.image_{i}"] = [f"ir{i}", 0]
-    return g
-
-
-def check_image_wiring(entry, refs):
-    """Read back the graph ComfyUI really ran. A LoadImage that exists but is not wired into the encoder's
-    dynamic `images` input passes every other check and silently turns an edit into plain text-to-image."""
-    ran = (entry.get("prompt") or [None, None, {}])[2]
-    enc = ran.get(N_IMG_ENC, {})
-    for i, item in enumerate(refs, 1):
-        link = enc.get("inputs", {}).get(f"images.image_{i}")
-        src = ran.get(link[0], {}) if isinstance(link, list) else {}
-        if src.get("class_type") != "LoadImage" or src.get("inputs", {}).get("image") != item["comfy_name"]:
-            return f"参考图第 {i} 张没有接进 {enc.get('class_type', '编码节点')} 的 images.image_{i}"
-    return None
-
-
-def rewrite_image_prompt(cfg, tagged, refs):
-    """Optional: rewrite with Qwen-Image's official rewriter spec (remote providers only; the local 9B is
-    trained for H3 video prompts, not pictures). The spec answers in JSON; only the prompt goes to Qwen."""
-    rw = cfg["rewriter"]
-    provider = rw.get("provider", "local")
-    if provider not in ("gemini", "openai"):
-        raise ValueError("图片的提示词改写要用 Gemini 或 OpenAI 端点（本地 9B 是视频专用的改写模型）")
-    spec = Path(cfg["image"]["ph3"]["spec"] if ph3_mode(cfg) else cfg["image"]["spec_edit" if refs else "spec_t2i"]
-                ).read_text(encoding="utf-8")
-    system = spec + "\n\nReturn only the final rewritten prompt, nothing else."
-    parts = [("text", f"User input: {tagged}\nNumber of input images: {len(refs)}")]
-    for i, item in enumerate(refs, 1):
-        with Image.open(media_path(item)) as im:
-            im = ImageOps.exif_transpose(im).convert("RGB")
-            im.thumbnail((int(rw["image_side"]),) * 2)  # keep its real shape: the spec reads the ratio off it
-            parts += [("text", f"<Picture {i}>:" if ph3_mode(cfg) else f"<image{i}>:"), ("image", im)]
-    out = (rewrite_gemini(rw["gemini"], rw, system, parts) if provider == "gemini"
-           else rewrite_openai(rw["openai"], rw, system, parts))
-    out = re.sub(r"^```\w*\n|\n```$", "", out.strip())
-    m = re.search(r"\{.*\}", out, flags=re.S)
-    if m:
-        try:
-            data = json.loads(m.group(0))
-            out = str(data.get("rewritten_prompt") or data.get("prompt") or out).strip()
-        except ValueError:
-            pass
+def find_b64_images(node, out):
+    """Base64 pictures anywhere in a reply: {"type": "image", "data": ...} blocks and inlineData parts."""
+    if isinstance(node, dict):
+        if node.get("type") == "image" and isinstance(node.get("data"), str):
+            out.append(node["data"])
+        inline = node.get("inlineData") or node.get("inline_data")
+        if isinstance(inline, dict) and isinstance(inline.get("data"), str):
+            out.append(inline["data"])
+        for value in node.values():
+            if isinstance(value, (dict, list)):
+                find_b64_images(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            find_b64_images(value, out)
     return out
+
+
+def gemini_image(conf, prompt, refs, aspect, size):
+    if not conf.get("api_key"):
+        raise ValueError("还没有填 Gemini 生图 API 密钥（⚙ 设定）")
+    model = (conf.get("model") or "").strip()
+    if not model:
+        raise ValueError("还没有填 Gemini 生图模型（⚙ 设定）")
+    blocks = [{"type": "text", "text": prompt}]
+    blocks += [{"type": "image", "mime_type": "image/jpeg", "data": base64.b64encode(ref_image(r, "JPEG")).decode()}
+               for r in refs]
+    fmt = {"type": "image", "mime_type": "image/png", "image_size": size}
+    if aspect:
+        fmt["aspect_ratio"] = aspect
+    reply = http_json(f"{GEMINI_BASE}/interactions", {"model": model, "input": blocks, "response_format": fmt},
+                      {"x-goog-api-key": conf["api_key"], "Api-Revision": GEMINI_IMAGE_REVISION}, timeout=300)
+    found = []
+    for step in reply.get("steps") or []:  # the final picture is in the model_output steps (thought steps hold drafts)
+        if step.get("type") == "model_output":
+            found += [b["data"] for b in step.get("content") or [] if b.get("type") == "image" and b.get("data")]
+    found = found or find_b64_images(reply, [])
+    if not found:
+        said = " ".join(b.get("text", "") for s in reply.get("steps") or [] for b in s.get("content") or []
+                        if isinstance(b, dict) and b.get("type") == "text")
+        raise RuntimeError("Gemini 没有返回图片" + (f"：{said.strip()[:300]}" if said.strip() else ""))
+    return base64.b64decode(found[-1])
+
+
+def openai_images_base(conf):
+    base = (conf.get("base_url") or "").strip().rstrip("/")
+    if not base:
+        raise ValueError("还没有填 OpenAI 兼容生图接口地址（⚙ 设定）")
+    for suffix in ("/chat/completions", "/images/generations", "/images/edits"):
+        if base.endswith(suffix):
+            return base[: -len(suffix)]
+    return base
+
+
+def openai_size(aspect):
+    if not aspect:
+        return "auto"
+    x, y = map(int, aspect.split(":"))
+    return OPENAI_IMAGE_SIZES["square" if x == y else "landscape" if x > y else "portrait"]
+
+
+def multipart(fields, files):
+    """multipart/form-data body. fields: [(name, value)]; files: [(name, filename, bytes, mime)]."""
+    boundary = "----h3toybox" + uuid.uuid4().hex
+    out = io.BytesIO()
+    for name, value in fields:
+        out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode("utf-8"))
+    for name, filename, body, mime in files:
+        out.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                  f"Content-Type: {mime}\r\n\r\n".encode("utf-8"))
+        out.write(body)
+        out.write(b"\r\n")
+    out.write(f"--{boundary}--\r\n".encode("utf-8"))
+    return out.getvalue(), "multipart/form-data; boundary=" + boundary
+
+
+def http_form(url, body, content_type, headers, timeout=300):
+    """POST a ready-made body (multipart) and read a JSON reply, with http_json's error messages."""
+    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": content_type, **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")
+        try:
+            err = json.loads(detail).get("error", detail)
+            detail = err.get("message", err) if isinstance(err, dict) else err
+        except (ValueError, AttributeError):
+            pass
+        raise RuntimeError(f"HTTP {e.code}：{str(detail)[:600]}")
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"连不上端点：{e.reason}")
+
+
+def openai_image(conf, prompt, refs, aspect, size):
+    """OpenAI-compatible Images API: /images/generations without references, /images/edits (image[]) with them."""
+    model = (conf.get("model") or "").strip()
+    if not model:
+        raise ValueError("还没有填 OpenAI 兼容生图模型（⚙ 设定）")
+    base = openai_images_base(conf)
+    headers = {"Authorization": "Bearer " + conf["api_key"]} if conf.get("api_key") else {}
+
+    def call(with_size):
+        fields = {"model": model, "prompt": prompt, "n": 1}
+        if with_size:
+            fields["size"] = openai_size(aspect)
+        if not refs:
+            return http_json(base + "/images/generations", fields, headers, timeout=300, retries=0)
+        files = [("image[]", f"ref{i}.png", ref_image(r, "PNG"), "image/png") for i, r in enumerate(refs, 1)]
+        body, ctype = multipart([(k, str(v)) for k, v in fields.items()], files)
+        return http_form(base + "/images/edits", body, ctype, headers)
+    try:
+        reply = call(True)
+    except RuntimeError as e:
+        if "size" not in str(e).lower():
+            raise
+        reply = call(False)  # a compatible server that does not know these size strings: let it choose
+    item = (reply.get("data") or [{}])[0]
+    if item.get("b64_json"):
+        return base64.b64decode(item["b64_json"])
+    if item.get("url"):
+        with urllib.request.urlopen(item["url"], timeout=120) as r:
+            return r.read()
+    raise RuntimeError("生图接口没有返回图片")
 
 
 def generate_image(cfg, req):
     if not req.get("prompt", "").strip():
         raise ValueError("请先写一段描述喔")
-    if not cfg["image"].get("installed", True):  # Colab: the picture models are an optional download
-        raise ValueError("当前环境尚未安装生图模型：请在 Colab Studio 重新部署 Toybox 配齐图像模型")
+    provider = cfg["image"].get("provider", "gemini")
+    if provider not in ("gemini", "openai"):
+        raise ValueError("生图只支持 Gemini 或 OpenAI 兼容接口，请到 ⚙ 设定选择")
+    conf = dict(cfg["image"][provider])
     tagged, refs = image_refs(req, req["prompt"])
     final_text = req.get("final_prompt") or tagged
-    w, h = image_dims(req.get("aspect", "auto"), req.get("image_size", "1.3K"), refs)
-    seed = req.get("seed")
-    seed = int(seed) if seed not in (None, "", -1) else random.randint(0, 2**48)
-    prompt_id = queue_prompt(cfg, image_graph(cfg, final_text, w, h, refs, seed))
-    job = {"id": prompt_id, "created": time.time(), "status": "queued", "mode": "image",
-           "task": "Edit" if refs else "T2I", "prompt": req["prompt"], "final_prompt": final_text, "seed": seed,
-           "aspect": req.get("aspect", "auto"), "image_size": req.get("image_size", "1.3K"), "width": w, "height": h,
-           "tray": req.get("tray", []), "refs": [r["comfy_name"] for r in refs],
-           "engine": cfg["image"].get("engine", "qwen"),
-           "steps": 8 if ph3_mode(cfg) else int(cfg["image"]["steps"])}
+    aspect = image_aspect(req.get("aspect", "auto"), refs)
+    size = req.get("image_size") if req.get("image_size") in IMAGE_SIZES else "2K"
+    now = time.time()
+    job = {"id": "img_" + uuid.uuid4().hex[:12], "created": now, "started": now, "status": "running", "mode": "image",
+           "task": "Edit" if refs else "T2I", "prompt": req["prompt"], "final_prompt": final_text,
+           "aspect": req.get("aspect", "auto"), "image_size": size, "tray": req.get("tray", []),
+           "refs": [r["comfy_name"] for r in refs], "provider": provider, "model": conf.get("model", "")}
+    IMAGE_ACTIVE.add(job["id"])  # before the job is visible, so a refresh never takes it for an orphan
     with lock:
         jobs = load_json(JOBS_PATH, [])
         jobs.insert(0, job)
         save_json(JOBS_PATH, jobs)
+    threading.Thread(target=image_worker, args=(job["id"], provider, conf, final_text, refs, aspect, size),
+                     daemon=True).start()
     return job
 
 
-def saved_image(entry):
-    for f in entry.get("outputs", {}).get(N_IMG_SAVE, {}).get("images", []) or []:
-        if f.get("type", "output") == "output":
-            return f
-    return None
+def image_worker(job_id, provider, conf, prompt, refs, aspect, size):
+    t0 = time.time()
+    try:
+        data = (gemini_image if provider == "gemini" else openai_image)(conf, prompt, refs, aspect, size)
+        OUTPUTS.mkdir(parents=True, exist_ok=True)
+        name = f"{job_id}.png"
+        with Image.open(io.BytesIO(data)) as im:
+            im.save(OUTPUTS / name, format="PNG")
+            width, height = im.size
+        update = {"status": "done", "image_file": name, "width": width, "height": height, "finished": time.time()}
+        learn_image(time.time() - t0)
+    except Exception as e:
+        update = {"status": "error", "error": str(e)[:600], "finished": time.time()}
+    with lock:
+        jobs = load_json(JOBS_PATH, [])
+        for j in jobs:
+            if j["id"] == job_id:
+                j.update(update)
+        save_json(JOBS_PATH, jobs)
+    IMAGE_ACTIVE.discard(job_id)
 
 
-def image_estimate(job, st, stats):
-    """(stage, percent, eta): model loading first, then KSampler steps at the measured median pace."""
-    n = int(job.get("steps", 25))
-    step = stats.get("img_step", 1.2)
-    pre = stats.get("img_pre", 20.0)
-    if not st or not st.get("started"):
-        return "queued", 0, pre + n * step
-    elapsed = time.time() - st["started"]
-    steps = st["steps"]
-    if not steps:
-        return "prepare", max(1, min(30, int(100 * elapsed / (elapsed + pre + n * step)))), max(3.0, pre - elapsed) + n * step
-    durs = [steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))]
-    if durs:
-        step = sorted(durs)[len(durs) // 2]
-    v = steps[-1][1]
-    if v >= n:
-        return "decode", 97, 3
-    remain = (n - v) * step + 3
-    return "draw", max(1, min(99, int(100 * elapsed / (elapsed + remain)))), remain
+def image_estimate(job, stats):
+    """(stage, percent, eta) of a picture job, from the measured average API time."""
+    avg = max(1.0, float(stats.get("img_api", 30.0)))
+    elapsed = time.time() - job.get("started", job["created"])
+    return "draw", max(1, min(95, int(100 * elapsed / avg))), max(2.0, avg - elapsed)
 
 
-def learn_image(st):
-    steps = (st or {}).get("steps") or []
-    if not st or not st.get("started") or len(steps) < 3:
-        return
-    durs = [steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))]
-    sample = {"img_pre": max(0.0, steps[0][0] - st["started"]), "img_step": sorted(durs)[len(durs) // 2]}
+def learn_image(seconds):
     with lock:
         stats = load_json(STATS_PATH, DEFAULT_STATS)
-        for k, v in sample.items():
-            stats[k] = round(stats[k] * 0.6 + v * 0.4, 3) if k in stats else round(v, 3)
+        stats["img_api"] = round(stats.get("img_api", seconds) * 0.6 + seconds * 0.4, 1)
         save_json(STATS_PATH, stats)
 
 
@@ -1701,7 +1753,15 @@ def refresh_jobs(cfg):
 def _refresh_jobs(cfg):
     with lock:
         jobs = load_json(JOBS_PATH, [])
-    pending = [j for j in jobs if j["status"] in ("queued", "running", "joining")]
+        # a picture job whose API thread is gone (the server restarted mid-call) will never finish
+        lost = [j for j in jobs if j.get("mode") == "image" and j["status"] in ("queued", "running")
+                and j["id"] not in IMAGE_ACTIVE]
+        for job in lost:
+            job.update(status="error", error="生图中断（服务重启过），请重新生成", finished=time.time())
+        if lost:
+            save_json(JOBS_PATH, jobs)
+    # picture jobs are updated by their own API thread; only ComfyUI jobs are polled here
+    pending = [j for j in jobs if j["status"] in ("queued", "running", "joining") and j.get("mode") != "image"]
     if pending:
         try:
             q = comfy(cfg, "/queue")
@@ -1716,16 +1776,6 @@ def _refresh_jobs(cfg):
                     joins.append(job)
                 continue
             entry = history_entry(cfg, job["id"])
-            if entry and job.get("mode") == "image":
-                learn_image(MONITOR.snapshot(job["id"]))
-                if entry["status"].get("status_str") == "error":
-                    job.update(status="error", error=execution_error(entry))
-                    continue
-                miswired = check_image_wiring(entry, [{"comfy_name": n} for n in job.get("refs", [])])
-                job.update(image=saved_image(entry), finished=time.time(), status="done")
-                if miswired:
-                    job.update(status="error", error=miswired)
-                continue
             if entry:
                 st = MONITOR.snapshot(job["id"])
                 if st:
@@ -1754,10 +1804,12 @@ def _refresh_jobs(cfg):
     stats = load_json(STATS_PATH, DEFAULT_STATS)
     for job in jobs:
         if job["status"] in ("queued", "running"):
-            est = image_estimate if job.get("mode") == "image" else estimate
-            stage, percent, eta = est(job, MONITOR.snapshot(job["id"]), stats)
+            if job.get("mode") == "image":
+                stage, percent, eta = image_estimate(job, stats)
+            else:
+                stage, percent, eta = estimate(job, MONITOR.snapshot(job["id"]), stats)
             job["progress"] = {"stage": stage, "percent": percent, "eta": round(eta) if eta is not None else None,
-                               "live": MONITOR.connected}
+                               "live": job.get("mode") == "image" or MONITOR.connected}
         elif job["status"] == "joining":
             job["progress"] = {"stage": "join", "percent": 99, "eta": 5, "live": True}
     return jobs
@@ -2396,13 +2448,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(test_model_endpoint(cfg, self.body_json(), "rewriter"))
             if url.path == "/api/agent/test":
                 return self.send_json(test_model_endpoint(cfg, self.body_json(), "agent"))
+            if url.path == "/api/image/test":
+                return self.send_json(test_model_endpoint(cfg, self.body_json(), "image"))
             if url.path == "/api/rewrite":
                 b = self.body_json()
                 if b.get("mode") == "image":
-                    t0 = time.time()
-                    tagged, refs = image_refs(b, b.get("prompt", ""))
-                    return self.send_json({"prompt": rewrite_image_prompt(cfg, tagged, refs), "task": "Edit" if refs else "T2I",
-                                           "seconds_used": round(time.time() - t0, 1)})
+                    raise ValueError("生图会把描述直接交给生图 API，不需要改写")
                 return self.send_json(rewrite(cfg, b))
             if url.path == "/api/generate":
                 b = self.body_json()
