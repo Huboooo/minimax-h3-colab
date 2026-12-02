@@ -826,6 +826,9 @@ mark.m-bad { background: rgba(239, 68, 68, 0.15); border-bottom: 2px solid #ef44
   cursor: pointer;
 }
 .opt input[type=range]:focus-visible { outline: none; }
+/* 生产模式：下拉框下面一行说明；不挂 LoRA 的模式把动作强度变灰 */
+.profile-opt .hint { line-height: 1.45; }
+.seg.disabled { opacity: 0.45; pointer-events: none; }
 
 /* 分段选项 (Segmented Controls) */
 .seg {

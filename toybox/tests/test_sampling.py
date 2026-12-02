@@ -4,6 +4,7 @@ import copy
 import json
 from pathlib import Path
 import random
+import sys
 import time
 import unittest
 
@@ -12,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NAMES = {"DEFAULT_CONFIG", "N_COND", "N_SAMPLER", "N_SCHED", "N_BRIDGE", "N_CHUNK", "N_VAE", "N_AVAE",
          "N_CLIP", "N_SECONDS", "N_DECODE", "N_ADECODE", "N_PREVIEW", "PREVIEW_ONLY", "FPS",
          "DEFAULT_STATS", "REF_WORK"}
-FUNCTIONS = {"pick_seed", "bypass", "build_generate", "load_stats", "work_of", "scales", "median", "estimate"}
+FUNCTIONS = {"pick_seed", "build_generate", "load_stats", "work_of", "scales", "median", "estimate"}
 
 
 def wanted(node):
@@ -28,8 +29,12 @@ def wanted(node):
 
 tree = ast.parse((ROOT / "server.py").read_text(encoding="utf-8"))
 nodes = [node for node in tree.body if wanted(node)]
+sys.path.insert(0, str(ROOT))
+import profiles  # noqa: E402  (pure data + graph helpers, safe to import without GPU deps)
+
 saved_stats = {}
-scope = {"json": json, "random": random, "time": time, "TEMPLATE_PATH": ROOT / "WF.json", "STATS_PATH": None,
+scope = {"json": json, "random": random, "time": time, "ROOT": ROOT, "profiles": profiles, "bypass": profiles.bypass,
+         "STATS_PATH": None,
          "has_chunk_ffn": lambda cfg: False, "load_json": lambda path, default: copy.deepcopy(saved_stats)}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(ROOT / "server.py"), "exec"), scope)
 

@@ -4,12 +4,13 @@
 
 - `server.py`：單檔、只用標準庫＋PIL＋av 的 HTTP 伺服器，驅動 ComfyUI，也呼叫改寫、生圖、規劃的 API
 - `static/`：網頁（`index.html`、`app.js`、`style.css`）
-- `WF.json`：一般影片工作流範本（全解析度單次採樣：SamplerCustom＋beta57 8 步）；`DH.json`：🗣 數字人工作流範本（KSampler 8 步）
+- `profiles.py`：五種生產模式（見下方「🎛 生產模式」），筆記本也 import 它來決定下載清單
+- `WF.json`：一般影片工作流範本（全解析度單次採樣：SamplerCustom＋beta57 8 步）；`WF_classic.json`：原版範本（SelfLift）；`DH.json`：🗣 數字人工作流範本（KSampler）
 - `directional_skills/`：內建導演 Skill（產品廣告）；`tests/`：`python -m unittest discover -s toybox/tests`
 
 ## Colab
 
-只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、2 個節點組、T8 導演 Skill 與這個 repo → 下載約 38 GB 影片模型（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
+只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、節點組（勾了原版才裝 SelfLift）、T8 導演 Skill 與這個 repo → 下載勾選的生產模式（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
 
 - **重跑 ① 就是更新程式並重啟**：`git pull` 這個 repo 與各節點組，已裝的套件、已下載的模型會跳過。
 - **②** 只重開網頁連結；**③（可選）** cloudflare 網址（沒有密碼，不要公開分享）；**🔍** 看紀錄。
@@ -105,14 +106,17 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 - 規則只影響提示詞，不會自動改畫幅或採樣步數。未開啟改寫時，普通影片生成不套用導演規則。目前短片 Agent 也不傳送此選項。
 - 規則在 `directional_skills/product_ad/SKILL.md`。伺服器合併內建 Skill 與 `skills_dir`（T8 的導演目錄）；同名時優先使用內建版本。改規則後重跑 ① 更新，再按「改寫預覽」。
 
-## 🎞 採樣
+## 🎛 生產模式
 
-一般影片只有一種採樣：`WF.json` 的 `SamplerCustom`(397) 在全解析度跑 8 步，Euler（`KSamplerSelect` 255）配 beta57 排程（`BetaSamplingScheduler` 261，alpha 0.5、beta 0.7，等於 RES4LYF 的 beta57，不用裝它），cfg 1，影像位移 12、聲音位移 3。
+模式定義都在 `profiles.py` 的 `PROFILES`：主模型、文字編碼器、影片 VAE、LoRA、稀疏注意力、語意橋、排程、步數、顯存門檻。
 
-- 為什麼不用 simple：影像位移 12、8 步時，simple 的最後一步從 sigma 0.63 直接降到 0；beta57 是從 0.24，低噪聲段多了步數，細節比較長得出來。這也是 TurboFusion 作者建議的排程。
-- 為什麼不再先跑低解析度（SelfLift）：模型融合的是 8 步加速，SelfLift 讓全解析度只剩 4 步；換成 TurboFusion 後畫面偏糊，所以改成 8 步全在全解析度。拿掉後少裝一個節點組、少下載潛空間放大器。
-- 一般影片不掛 pika flex：TurboFusion 融合的 LightX2V Turbo-Fusion 已含 Pika Flex 0.4 與 turbo v4 0.4，LightX2V 說不要再疊它的組成 LoRA。常駐的只剩 MysticXXX，動作強度開啟時再加三個動作 LoRA。
-- 伺服器只改 seed（`noise_seed`），步數與排程都寫在 `WF.json`。
+- **可用性**：`profile_list()` 用 ① 寫進 `config.json` 的 `gpu`（名稱、compute capability、顯存、記憶體）判斷跑不跑得動，再看 `ComfyUI/models` 裡檔案在不在、需要的節點（原版的 `SelfLiftH3Sampler`）有沒有裝。網頁拿到每個模式的 `available` 與 `reason`。
+- **改圖**：`build_generate()` 照模式選範本（原版用 `WF_classic.json`，其他用 `WF.json`），把請求的節點（參考素材、延伸的氣鎖、動作 LoRA）接好後，最後呼叫 `profiles.apply()`。它依**節點類型**改：換 UNETLoader、CLIPLoader、影片 VAELoader 的檔名；不掛 LoRA 的模式旁路所有 LoraLoaderModelOnly；關稀疏注意力時旁路 BlockSparseAttention 與 ModelAttentionBackend；不用語意橋時旁路 Apply、刪掉 Config；beta57 換成 BetaSamplingScheduler（alpha 0.5、beta 0.7），simple 換成 BasicScheduler；原版的 SelfLift 設成 8 步、低清 4 步。種子由 `profiles.set_seed()` 寫進 SamplerCustom、SelfLift 或 KSampler。
+- **顯存**：低於 32 GiB（L4 是 22.5）時一律用 INT8 影片 VAE 並保留稀疏注意力，所以高質量在 L4 上也能跑；32 GiB 以上的卡才照 fxwl 用 FP16 VAE、關稀疏注意力。
+- **只能參考生成**：高速（FastH3 Omni）是 Ref2VA 模型，純文字、首尾幀或沒有參考素材時，伺服器直接擋下並說明；網頁也把它在這些模式下變灰。短片 Agent 沒有參考圖時不能用它。
+- **🗣 數字人**：`DH.json` 同樣經過 `profiles.apply(kind="dh")`，換模型、按模式關稀疏注意力；原版用 res_multistep 6 步（原數字人筆記本的設定），其他模式 Euler 8 步。
+- **紀錄**：任務記下 `profile`，任務卡顯示模式名稱，「加載參數」會選回它；短片 Agent 的 run 記下模式，每一段都沿用。每種模式各自學每步秒數（`stats.json` 的 `step_<模式>`）。
+- 為什麼一般影片用 beta57：影像位移 12、8 步時，simple 的最後一步從 sigma 0.63 直接降到 0，beta57 從 0.24，低噪聲段多了步數，細節比較長得出來；這也是 TurboFusion 和 PRISM_DMAD_PDMD 作者建議的排程。高速照 FastH3 驗證用的 Euler＋simple。
 
 ## 📁 素材庫資料夾
 

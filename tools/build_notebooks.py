@@ -24,7 +24,7 @@ TOYBOX = [
 ## 开始
 1. **选 GPU**：代码执行程序 → 更改运行时类型 → **L4**（A100 也行但很耗计算单元；T4 跑不动）
 2. **HF 令牌（建议）**：左侧栏「🔑 密钥」添加 `HF_TOKEN`（**只读**令牌），并打开「笔记本访问权限」，下载不容易被限速
-3. **跑 ①**：检查 GPU → 挂云端硬盘 → 安装 → 下载模型（约 38 GB，只有第一次需要）→ 启动 → 出现网页链接
+3. **在 ① 勾选要安装的生产模式，然后跑 ①**：检查 GPU → 挂云端硬盘 → 安装 → 下载勾选的模型（只有第一次需要）→ 启动 → 出现网页链接
 4. **在网页 ⚙ 设置填 API 密钥**：改写、生图、短片 Agent 用 Gemini 或 OpenAI 兼容接口；Gemini 可以填中转站地址，生图和规划没填密钥时沿用改写的
 
 | 单元格 | 什么时候跑 |
@@ -47,10 +47,17 @@ TOYBOX = [
 | ✨ 提示词改写 | 把中文描述扩写成 H3 规格的英文提示词，可选导演 Skill |
 | 📁 素材库 | 图片、视频、声音拖进文件夹整理 |
 
-## 模型
-- 主模型 `Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，已融合 LightX2V Turbo-Fusion）＋官方 Qwen3-VL 文本编码器与 VAE
-- 视频一律全分辨率 8 步：Euler＋beta57，视频位移 12、音频位移 3
-- 其他 LoRA 与语义桥镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
+## 生产模式（在 ① 勾选安装，网页上每条任务再选）
+| 模式 | 模型组合 | 显卡 | 单独安装约 |
+|---|---|---|---|
+| TurboFusion（默认） | TriPRISM TurboFusion INT8，挂 MysticXXX 与动作 LoRA；全分辨率 8 步 Euler＋beta57 | L4 起 | 41 GB |
+| 原版 | dseditor 原版：PRISM INT8＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
+| 高质量 | TriPRISM dmad_pdmd INT8，不挂 LoRA；全分辨率 8 步 Euler＋beta57 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
+| 极致画质 | TriPRISM dmad_pdmd BF16＋BF16 文本编码器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
+| 高速 | FastH3 Omni（G4 用 NVFP4，其他卡用 INT8），**只能用于参考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
+
+- 几种模式共用的文本编码器、VAE 只下载一次；显卡不够的模式勾了也会自动跳过。
+- 视频位移 12、音频位移 3；其他 LoRA 与语义桥镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
 
 最新版：<https://github.com/Huboooo/minimax-h3-colab>"""),
     code("""#@title ① 一键部署（可以重跑：已装、已下载的会跳过，程序会更新，ComfyUI 与 H3 Toybox 会重启）
@@ -58,6 +65,12 @@ TOYBOX = [
 SAVE_TO_DRIVE = True  #@param {type:"boolean"}
 #@markdown **API 密钥也存到云端硬盘**（下次不用重贴；但云端硬盘里会有一份密钥文件）
 SAVE_API_KEYS = False  #@param {type:"boolean"}
+#@markdown **要安装的生产模式**（只下载勾选的；网页上每条任务再选用哪一个；显卡不够的模式会自动跳过）
+模式_TurboFusion = True  #@param {type:"boolean"}
+模式_原版 = False  #@param {type:"boolean"}
+模式_高质量 = False  #@param {type:"boolean"}
+模式_极致画质 = False  #@param {type:"boolean"}
+模式_高速 = False  #@param {type:"boolean"}
 import importlib, json, os, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 
@@ -99,7 +112,6 @@ def wait_http(url, name, log, tries):
 COMFY = Path('/content/ComfyUI')
 REPO = Path('/content/minimax-h3-colab-fork')  # fork 专用目录，不沿用旧运行时的上游 checkout
 APP = REPO / 'toybox'
-UNET = 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors'
 
 # ---- 1/5 检查（不符就停下，什么都不装）
 q = subprocess.run(['nvidia-smi', '--query-gpu=name,compute_cap,driver_version,memory.total', '--format=csv,noheader'],
@@ -113,8 +125,10 @@ if tuple(int(x) for x in cap.split('.')) < (8, 0):
     raise RuntimeError(f'这张卡（capability {cap}）跑不动 int8 模型。请换 L4（或 A100）再重跑 ①。')
 if int(drv.split('.')[0]) < 580:
     raise RuntimeError(f'驱动 {drv} 不支持 CUDA 13（需要 580 以上）。请换一台运行时再试。')
-if free < 56 and not (COMFY / 'models' / 'diffusion_models' / UNET).is_file():
-    raise RuntimeError('磁盘剩不到 56 GiB，放不下约 38 GB 的模型。请换一台运行时。')
+# 这台机器的显卡与内存：决定哪些生产模式跑得动，也写进 config.json 给网页用
+with open('/proc/meminfo') as f:
+    ram_gib = next(int(l.split()[1]) for l in f if l.startswith('MemTotal')) / 2**20
+GPU = {'name': gpu, 'cap': cap, 'vram_gib': round(float(vram.split()[0]) / 1024, 1), 'ram_gib': round(ram_gib, 1)}
 
 # ---- 2/5 云端硬盘（授权窗口在长时间下载之前跳出）与 HF 令牌
 DATA = Path('/content/h3toybox_data')
@@ -133,13 +147,16 @@ except Exception:
     hf = '没有 HF_TOKEN，匿名下载（人多时可能被限速）'
 step(f'2/5 作品存放：{DATA}｜{hf}')
 
-# ---- 3/5 安装／更新：ComfyUI、2 个节点组、导演 Skill、H3 Toybox
+# ---- 3/5 安装／更新：ComfyUI、节点组、导演 Skill、H3 Toybox
 step('3/5 安装／更新程序…')
 clone('https://github.com/Comfy-Org/ComfyUI.git', COMFY)
 NODES = {
     'minimax-h3-audio-t8': 'https://github.com/T8mars/comfyui-minimax-h3-audio-T8',           # 语义桥 Semantic Bridge
     'ComfyUI-H3-Motion-Context': 'https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context',  # 延伸视频（气锁）
 }
+if 模式_原版:  # 只有原版用 SelfLift（低清→潜空间放大→高清）
+    NODES['comfyui-SelfLift'] = 'https://github.com/facok/comfyui-SelfLift'
+
 for name, url in NODES.items():
     clone(url, COMFY / 'custom_nodes' / name)
 clone('https://github.com/T8mars/comfyui-minimax-h3-prompt-enhancer-T8', '/content/t8-enhancer')  # 只用它的 Skill 文本文件
@@ -156,25 +173,32 @@ run(sys.executable, '-m', 'pip', 'install', '-q', '-r', COMFY / 'requirements.tx
 if not shutil.which('ffmpeg'):
     print('⚠️ 没有 ffmpeg：延伸视频会失败')
 
-# ---- 4/5 模型（已有就跳过）
+# ---- 4/5 模型：勾选的生产模式（已有就跳过；清单在 toybox/profiles.py，和网页用的是同一份）
 importlib.invalidate_caches()
-from huggingface_hub import hf_hub_download
-ASSETS = 'dseditor/minimax-h3-studio-assets'
-FILES = [  # (repo, 文件, 放到 models/ 底下的哪里)
-    ('OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion', UNET, 'diffusion_models'),
-    ('Comfy-Org/MiniMax-H3', 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'text_encoders'),
-    ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_video_vae_int8_convrot.safetensors', 'vae'),
-    ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_audio_vae_fp32.safetensors', 'vae'),
-] + [(ASSETS, f, str(Path(f).parent)) for f in [
-    # 不下载 pika flex 与 turbo_v4：TurboFusion 融合的 LightX2V Turbo-Fusion 已含两者（各 0.4），官方说不要再叠
-    'loras/MysticXXX_MMH3-V2.safetensors',
-    'loras/H3_Combat_V2.safetensors',
-    'loras/Motion_Repair.safetensors',
-    'loras/H3_SPEED_slider.safetensors',
-    'semantic_bridge/t8_compat/BUNNY_H3_ActionLogic_Bridge_V1_T8_Compat.safetensors',
-]]
+from huggingface_hub import HfApi, hf_hub_download
+sys.path.insert(0, str(APP))
+import profiles
+importlib.reload(profiles)
+WANT = {'turbofusion': 模式_TurboFusion, 'classic': 模式_原版, 'balanced': 模式_高质量, 'quality': 模式_极致画质, 'speed': 模式_高速}
+MODES = []
+for pid, on in WANT.items():
+    why = on and profiles.hardware_problem(pid, GPU)
+    if why:
+        print(f'⚠️ 跳过「{profiles.PROFILES[pid]["label"]}」：{why}')
+    elif on:
+        MODES.append(pid)
+if not MODES:
+    raise RuntimeError('没有可安装的生产模式：至少勾一个这张卡跑得动的模式，再重跑 ①')
+FILES = profiles.files_for(MODES, GPU)
 missing = [f for f in FILES if not (COMFY / 'models' / f[2] / Path(f[1]).name).is_file()]
-step(f'4/5 模型：{len(FILES) - len(missing)}/{len(FILES)} 已就绪' + (f'，下载其余 {len(missing)} 个…' if missing else ''))
+need = sum(i.size or 0 for repo in {f[0] for f in missing}
+           for i in HfApi().get_paths_info(repo, [f[1] for f in missing if f[0] == repo]))
+free = shutil.disk_usage('/content').free
+if need > free - 8 * 2**30:
+    raise RuntimeError(f'磁盘不够：还要下载 {need / 1e9:.0f} GB，只剩 {free / 1e9:.0f} GB。少勾几个模式再重跑 ①。')
+labels = '、'.join(profiles.PROFILES[m]['label'] for m in MODES)
+step(f'4/5 模型（{labels}）：{len(FILES) - len(missing)}/{len(FILES)} 已就绪'
+     + (f'，下载其余 {len(missing)} 个，约 {need / 1e9:.0f} GB…' if missing else ''))
 for repo, name, folder in missing:
     target = COMFY / 'models' / folder / Path(name).name
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -200,7 +224,7 @@ wait_http('http://127.0.0.1:8188/system_stats', 'ComfyUI', '/content/comfyui.log
 cfg_path = DATA / 'config.json'
 cfg = json.loads(cfg_path.read_text(encoding='utf-8')) if cfg_path.exists() else {}
 cfg.update(comfy_url='http://127.0.0.1:8188', comfy_input_dir=str(COMFY / 'input'),
-           skills_dir='/content/t8-enhancer/directional_skills')
+           skills_dir='/content/t8-enhancer/directional_skills', gpu=GPU)
 cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding='utf-8')
 secrets = DATA / 'secrets.json' if SAVE_API_KEYS else Path('/content/h3toybox_secrets.json')
 toybox_proc = subprocess.Popen([sys.executable, 'server.py'], cwd=str(APP),

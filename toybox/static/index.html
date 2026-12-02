@@ -89,6 +89,11 @@
         <label>短片长度 <b id="agentSecondsVal">30</b> 秒</label>
         <input id="agentSeconds" type="range" min="10" max="60" step="5" value="30">
       </div>
+      <div class="opt profile-opt" data-only="video agent">
+        <label>生产模式 <span class="tip" title="每种模式用不同的模型组合；灰色的是还没安装（在笔记本 ① 勾选）或这张显卡跑不动">?</span></label>
+        <select id="profileSel"></select>
+        <small class="hint" id="profileHint"></small>
+      </div>
       <div class="opt" data-only="video agent">
         <label>分辨率</label>
         <div class="seg" id="resSeg">
@@ -100,7 +105,7 @@
         <input id="seconds" type="range" min="3" max="15" step="1" value="10">
       </div>
       <div class="opt" data-only="video agent" data-hide="dh">
-        <label>动作强度 <span class="tip" title="关：只应用文戏 LoRA；开启：应用全部 LoRA，动作 LoRA 强度依等级缩放">?</span></label>
+        <label>动作强度 <span class="tip" title="关：只应用文戏 LoRA；开启：应用全部 LoRA，动作 LoRA 强度依等级缩放">?</span> <small class="hint" id="intensityNote" hidden>这个模式不挂 LoRA</small></label>
         <div class="seg" id="intensitySeg">
           <button data-v="off" class="active">关（文戏）</button><button data-v="low">低</button><button data-v="mid">中</button><button data-v="high">高</button>
         </div>

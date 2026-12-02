@@ -35,6 +35,8 @@ from pathlib import Path
 import av
 from PIL import Image, ImageOps
 
+import profiles
+
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 BUILTIN_SKILLS = ROOT / "directional_skills"
@@ -67,6 +69,7 @@ DEFAULT_CONFIG = {
     "comfy_url": "http://127.0.0.1:8188",
     "comfy_input_dir": "/content/ComfyUI/input",
     "skills_dir": "/content/t8-enhancer/directional_skills",
+    "gpu": {},  # {"name", "cap", "vram_gib", "ram_gib"} of this machine, also written by the notebook
     "rewriter": {
         "max_length": 8192,  # output token limit sent to the API
         "temperature": 0.7,
@@ -113,7 +116,7 @@ DEFAULT_CONFIG = {
 # config.json holds only what the settings page edits plus the machine paths the notebook writes;
 # everything else always follows DEFAULT_CONFIG
 EDITABLE = ("rewriter", "agent", "image", "loras")
-MACHINE = ("comfy_url", "comfy_input_dir", "skills_dir")
+MACHINE = ("comfy_url", "comfy_input_dir", "skills_dir", "gpu")
 # picture size buttons (Gemini image_size; the OpenAI-compatible size follows the aspect ratio)
 IMAGE_SIZES = ("1K", "2K", "4K")
 
@@ -361,6 +364,52 @@ def has_chunk_ffn(cfg):
     return _HAS_CHUNK_FFN
 
 
+def gpu_info(cfg):
+    """This machine's card as the notebook wrote it; without that, ComfyUI's own report (Blackwell unknown)."""
+    if cfg.get("gpu"):
+        return cfg["gpu"]
+    try:
+        stats = comfy(cfg, "/system_stats", timeout=5)
+        dev = (stats.get("devices") or [{}])[0]
+        return {"name": dev.get("name", ""), "vram_gib": dev.get("vram_total", 0) / 2**30,
+                "ram_gib": stats.get("system", {}).get("ram_total", 0) / 2**30}
+    except Exception:
+        return {}
+
+
+_NODES = {}
+
+
+def has_node(cfg, cls):
+    """Whether ComfyUI has this node class (remembered once found)."""
+    if not _NODES.get(cls):
+        try:
+            _NODES[cls] = cls in (comfy(cfg, f"/object_info/{cls}", timeout=5) or {})
+        except Exception:
+            return False
+    return _NODES[cls]
+
+
+def profile_list(cfg, gpu=None):
+    """The production modes for the page, each marked available or not (with the reason)."""
+    gpu = gpu_info(cfg) if gpu is None else gpu
+    models = Path(cfg["comfy_input_dir"]).parent / "models"
+    return profiles.available(gpu, lambda f: (models / f[2] / profiles.name(f)).is_file(), lambda c: has_node(cfg, c))
+
+
+def pick_profile(cfg, req):
+    """(mode id, gpu) for a request: the one it names, else the first available; refused when unavailable."""
+    gpu = gpu_info(cfg)
+    modes = profile_list(cfg, gpu)
+    want = req.get("profile") or profiles.default_mode(modes)
+    found = next((m for m in modes if m["id"] == want), None)
+    if not found:
+        raise ValueError("未知的生产模式")
+    if not found["available"]:
+        raise ValueError(f"生产模式「{found['label']}」现在不能用：{found['reason']}")
+    return want, gpu
+
+
 def execution_error(entry):
     for name, msg in entry["status"].get("messages", []):
         if name == "execution_error":
@@ -534,7 +583,7 @@ def estimate(job, st, stats):
     """Returns (stage, percent 0-100, eta seconds or None)."""
     lin, att = scales(job)
     n = int(job.get("steps", 8))
-    pre, step = stats["pre"] * lin, stats["step"] * att
+    pre, step = stats["pre"] * lin, stats.get(f"step_{job.get('profile')}", stats["step"]) * att
     post = stats["post"] * lin + (12 if job.get("extend") else 0)
     now = time.time()
     if not st or not st.get("started"):
@@ -565,7 +614,8 @@ def learn(job, st):
     lin, att = scales(job)
     end = st.get("finished") or time.time()
     sample = {"pre": max(0.0, steps[0][0] - st["started"]) / lin,
-              "step": median([steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))]) / att,
+              f"step_{job['profile']}" if job.get("profile") else "step":
+                  median([steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))]) / att,
               "post": max(0.0, end - steps[-1][0]) / lin}
     if job.get("extend"):
         sample["post"] = max(0.0, sample["post"] - 12 / lin)
@@ -1286,18 +1336,14 @@ def join_clips(first, second, dest):
     subprocess.run(cmd, check=True, capture_output=True)
 
 
-def bypass(wf, node_id, port="model"):
-    """Remove a pass-through node and wire its consumers to its input."""
-    upstream = wf[node_id]["inputs"][port]
-    for other in wf.values():
-        for k, v in other["inputs"].items():
-            if v == [node_id, 0]:
-                other["inputs"][k] = upstream
-    del wf[node_id]
+bypass = profiles.bypass
 
 
-def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
-    wf = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
+def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profile=profiles.DEFAULT, gpu=None):
+    spec = profiles.spec(profile, gpu)
+    if spec.get("ref_only") and (task != "Ref2VA" or not (chosen["image"] or chosen["video"])):
+        raise ValueError(f"「{spec['label']}」模式只能用于参考生成：至少放一张图片或一段视频当参考")
+    wf = json.loads((ROOT / spec.get("template", "WF.json")).read_text(encoding="utf-8"))
     # nodes only the ComfyUI canvas needs: the preview pass-through is rewired around, the rest dropped
     if N_PREVIEW in wf:
         bypass(wf, N_PREVIEW)
@@ -1343,7 +1389,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
         wf[N_COND] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": node}
 
     wf[N_SECONDS]["inputs"]["value"] = float(req["seconds"])
-    seed = wf[N_SAMPLER]["inputs"]["noise_seed"] = pick_seed(req.get("seed"))
+    seed = pick_seed(req.get("seed"))
 
     images, audio = [N_DECODE, 0], [N_ADECODE, 0]
     if src_job:  # pin the source tail into the head of the clip, then cut the pinned frames off again
@@ -1374,6 +1420,8 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
             bypass(wf, node_id)
         else:
             node["inputs"]["strength_model"] = round(node["inputs"]["strength_model"] * mult, 4)
+    profiles.apply(wf, profile, gpu)
+    profiles.set_seed(wf, seed)
     return wf, seed
 
 
@@ -1389,6 +1437,7 @@ def generate(cfg, req, *, attempt=None):
     mode = req.get("mode", "ref")
     if mode not in ("ref", "frames", "text"):
         raise ValueError("未知的模式")
+    profile, gpu = pick_profile(cfg, req)
     duration = float(req["seconds"])
     tagged, chosen, task, src = collect(cfg, req, req["prompt"])
     final_text = req.get("final_prompt") or raw_prompt(tagged, task, duration, chosen, src)
@@ -1408,13 +1457,13 @@ def generate(cfg, req, *, attempt=None):
         conform(LIBRARY / src["file"], Path(cfg["comfy_input_dir"]) / tail, *size, src.get("has_audio"),
                 tail=cfg["extend"]["tail_seconds"])
         src_job = {"tail_name": tail}
-    wf, seed = build_generate(cfg, final_text, chosen, task, req, size, src_job)
+    wf, seed = build_generate(cfg, final_text, chosen, task, req, size, src_job, profile, gpu)
     job = {"id": job_id, "created": time.time(), "status": "queued", "mode": mode, "task": task,
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": req["aspect"],
            "resolution": req["resolution"], "width": size[0], "height": size[1], "seconds": req["seconds"],
            "intensity": req.get("intensity", "off"), "skill": req.get("skill") or "", "tray": req.get("tray", []),
            "first_id": req.get("first_id"), "last_id": req.get("last_id"),
-           "steps": int(wf[N_SCHED]["inputs"]["steps"])}
+           "steps": int(wf[N_SCHED]["inputs"]["steps"]), "profile": profile}
     if src:
         job["extend"] = {"source_id": src["id"], "source_name": src["name"], "tail": src_job["tail_name"],
                          "has_audio": src.get("has_audio", False)}
@@ -1471,18 +1520,20 @@ def generate_dh(cfg, req):
     megapixels = DH_MEGAPIXELS[resolution]
     pw, ph = photo.get("width") or 1, photo.get("height") or 1
     scale = (megapixels * 1_000_000 / (pw * ph)) ** 0.5
+    profile, gpu = pick_profile(cfg, req)
     seed = pick_seed(req.get("seed"))
     wf = json.loads(DH_TEMPLATE.read_text(encoding="utf-8"))
     wf[DH_PROMPT]["inputs"]["prompt"] = final_text
     wf[DH_IMAGE]["inputs"]["image"] = photo["comfy_name"]
     wf[DH_SECONDS]["inputs"]["value"] = seconds
     wf[DH_SCALE]["inputs"]["megapixels"] = megapixels
-    wf[N_SAMPLER]["inputs"]["seed"] = seed
+    profiles.apply(wf, profile, gpu, kind="dh")
+    profiles.set_seed(wf, seed)
     job = {"id": queue_prompt(cfg, wf), "created": time.time(), "status": "queued", "mode": "dh", "task": "DH",
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": "auto",
            "resolution": resolution, "width": round32(pw * scale), "height": round32(ph * scale), "seconds": seconds,
            "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}],
-           "steps": int(wf[N_SAMPLER]["inputs"]["steps"])}
+           "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "profile": profile}
     save_job(job)
     return job
 
@@ -2197,7 +2248,7 @@ def agent_worker(cfg, run_id, revise=None, *, resume=False):
                 tray.append({"id": prev_asset, "use_audio": True, "extend": True})
             req = {"mode": "ref", "prompt": segment_prompt(plan, k), "tray": tray, "seconds": seg["seconds"],
                    "aspect": run["aspect"], "resolution": run["resolution"], "intensity": run.get("intensity", "off"),
-                   "skill": run.get("skill", ""), "seed": None}
+                   "skill": run.get("skill", ""), "seed": None, "profile": run.get("profile")}
             checkpoint = segs[k]
             old_job = agent_segment_job(checkpoint) if resume else None
             saved_req = checkpoint.get("request")
@@ -2288,12 +2339,15 @@ def agent_start(cfg, b):
     total = int(b.get("total", 30))
     if not 8 <= total <= int(cfg["agent"]["max_seconds"]):
         raise ValueError(f"短片长度要在 8 到 {cfg['agent']['max_seconds']} 秒之间")
+    profile, _ = pick_profile(cfg, b)
+    if profiles.PROFILES[profile].get("ref_only") and not images:
+        raise ValueError(f"「{profiles.PROFILES[profile]['label']}」模式只能用于参考生成：请先放至少一张参考图")
     run_id = uuid.uuid4().hex[:10]
     folder = folder_action({"action": "create", "name": "🤖 " + b["instruction"][:12]})[-1]["id"]
     run = {"id": run_id, "created": time.time(), "status": "queued", "instruction": b["instruction"], "images": images,
            "total": total, "aspect": b.get("aspect", "9:16") if b.get("aspect") != "auto" else "9:16",
            "resolution": b.get("resolution", "720P"), "intensity": b.get("intensity", "off"), "skill": b.get("skill", ""),
-           "chain": bool(b.get("chain", True)), "folder": folder,
+           "chain": bool(b.get("chain", True)), "folder": folder, "profile": profile,
            "planner": b.get("planner") if b.get("planner") in ("openai", "gemini") else cfg["agent"]["provider"], "log": []}
     with AGENT_LOCK:
         runs = agent_runs()
@@ -2343,8 +2397,10 @@ def config_payload(cfg):
     wf = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
     loras = [{"id": k, "name": v["inputs"]["lora_name"], "strength": v["inputs"]["strength_model"]}
              for k, v in wf.items() if v["class_type"] == "LoraLoaderModelOnly"]
+    modes = profile_list(cfg)
     return {"config": public_config(cfg), "skills": load_skills(cfg), "aspects": list(ASPECTS),
             "image_sizes": list(IMAGE_SIZES), "lora_nodes": loras,
+            "profiles": modes, "default_profile": profiles.default_mode(modes),
             "rewrite_seconds": load_stats()["rewrite"]}
 
 

@@ -30,6 +30,7 @@ const SEGMENTS = [["#aspectSeg", "aspect"], ["#resSeg", "resolution"], ["#intens
 const state = {
   library: [], folders: [], folder: null, tray: [], libKind: "all", mode: "ref", first: null, last: null,
   aspect: "auto", resolution: "720P", intensity: "off", imageSize: "2K", top: "video", videoMode: "ref",
+  profile: localStorage.getItem("h3t.profile") || "",
   config: null, rewriteSig: null, busy: false, jobs: [], seenStatus: {}, videoTab: {}, cheer: new Set(),
 };
 const timers = {};
@@ -281,7 +282,7 @@ function setMode(mode) {
   $("#rewriteBox").hidden = isAgent || isImage || !$("#rewriteText").value;
   $("#framesArea").hidden = mode !== "frames";
   if (!state.busy) $("#btnGenerate").textContent = generateLabel();
-  if (state.config) checkRewriter();
+  if (state.config) { checkRewriter(); syncProfile(); }
   $("#prompt").placeholder = PLACEHOLDER[mode];
   $("#extendNote").hidden = !(mode === "ref" && state.tray.some(t => t.extend));
   renderLibrary();
@@ -368,7 +369,7 @@ function requestBody() {
     image_size: state.imageSize,
     first_id: state.mode === "frames" ? state.first : null, last_id: state.mode === "frames" ? state.last : null,
     seconds: +$("#seconds").value, aspect: state.aspect, resolution: state.resolution, intensity: state.intensity,
-    skill: $("#skill").value, seed: $("#seed").value === "" ? null : +$("#seed").value,
+    skill: $("#skill").value, seed: $("#seed").value === "" ? null : +$("#seed").value, profile: state.profile,
   };
 }
 // what the rewritten prompt depends on: when it changes, generating rewrites again
@@ -519,6 +520,7 @@ function renderJobs() {
       <div class="jmeta"><span class="st ${j.status}">${STATUS[j.status]}</span>
         <span class="task">${TASK_NAME[j.task] || "参考"}${j.extend ? "＋延伸" : ""}</span>
         <span>${j.width ? `${j.width}×${j.height}` : `${j.aspect} ${j.resolution}`}</span>
+        ${j.profile ? `<span>${esc(profileLabel(j.profile))}</span>` : ""}
         ${j.mode === "image" ? `<span>${(j.refs || []).length} 张参考</span>${j.model ? `<span>${esc(j.model)}</span>` : ""}` :
           `<span>${j.seconds}s</span><span>${INTENSITY[j.intensity] || j.intensity}</span>${skill ? `<span>${esc(skill)}</span>` : ""}`}
         ${j.seed != null ? `<span>seed ${j.seed}</span>` : ""}<span>${new Date(j.created * 1000).toLocaleString()}</span></div>
@@ -568,7 +570,9 @@ function reuseJob(job) {
   $("#seconds").value = job.seconds; $("#secondsVal").textContent = job.seconds;
   $("#skill").value = job.skill || "";
   $("#seed").value = job.seed ?? "";
+  if (job.profile) state.profile = job.profile;  // syncProfile falls back when it is no longer installed
   syncSegs();
+  syncProfile();
   renderTray(); renderSlots(); renderLibrary();
   if (job.mode !== "image") {  // pictures have no rewritten prompt
     $("#rewriteText").value = job.final_prompt;
@@ -613,6 +617,7 @@ async function startAgent() {
   await api("api/agent/start", {
     instruction: prompt, images, total: +$("#agentSeconds").value, aspect: state.aspect,
     resolution: state.resolution, intensity: state.intensity, planner: state.config.config.agent.provider,
+    profile: state.profile,
   });
   toast("开始规划短片 🤖");
   loadRuns();
@@ -687,6 +692,29 @@ async function loadConfig() {
   $("#imgSizeSeg").innerHTML = state.config.image_sizes.map(v => `<button data-v="${v}">${v}</button>`).join("");
   syncSegs();
   checkRewriter();
+  syncProfile();
+}
+
+// 生产模式: what the server says is installed and fits this card; FastH3 needs a reference (no 纯文字 / 首尾帧)
+const profileById = id => (state.config?.profiles || []).find(p => p.id === id);
+const profileLabel = id => profileById(id)?.label || id;
+
+function syncProfile() {
+  const modes = state.config?.profiles || [];
+  const blocked = p => !p.available ? p.reason : p.ref_only && ["frames", "text"].includes(state.mode) ? "只能用于参考生成" : "";
+  $("#profileSel").innerHTML = modes.map(p => {
+    const why = blocked(p);
+    return `<option value="${p.id}"${why ? " disabled" : ""}>${esc(p.label)}${why ? `（${esc(why)}）` : ""}</option>`;
+  }).join("");
+  const usable = id => { const p = profileById(id); return p && !blocked(p); };
+  if (!usable(state.profile))
+    state.profile = usable(state.config.default_profile) ? state.config.default_profile : modes.find(p => !blocked(p))?.id || "";
+  $("#profileSel").value = state.profile;
+  const cur = profileById(state.profile);
+  $("#profileHint").textContent = cur ? cur.desc : "还没有能用的生产模式：在笔记本 ① 勾选并安装";
+  const noLoras = !!cur && !cur.loras;  // 动作强度 only scales LoRAs
+  $("#intensitySeg").classList.toggle("disabled", noLoras);
+  $("#intensityNote").hidden = !noLoras;
 }
 
 // Rewriting runs on the API chosen in ⚙ settings. Pictures go straight to the image API, without rewriting.
@@ -958,6 +986,11 @@ function bindEditor() {
     $(id).addEventListener("click", e => { if (e.target.dataset.v) { state[key] = e.target.dataset.v; syncSegs(); } });
   $("#seconds").addEventListener("input", e => { $("#secondsVal").textContent = e.target.value; markStale(); });
   $("#skill").addEventListener("change", markStale);
+  $("#profileSel").addEventListener("change", e => {
+    state.profile = e.target.value;
+    localStorage.setItem("h3t.profile", state.profile);
+    syncProfile();
+  });
   $("#btnRewrite").addEventListener("click", safe(doRewrite));
   $("#btnGenerate").addEventListener("click", doGenerate);
 }

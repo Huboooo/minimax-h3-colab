@@ -1,7 +1,7 @@
 # MiniMax H3 × ComfyUI on Google Colab：H3 Toybox
 
 > 這是 [dseditor/minimax-h3-colab](https://github.com/dseditor/minimax-h3-colab) 的 fork：
-> - 主模型改用 **TriPRISM TurboFusion int8**（見下方「模型」）。
+> - **多種生產模式**：TurboFusion（預設）、原版、高質量、極致畫質、高速。在 ① 勾選要安裝的，網頁上每條任務再選（見下方「生產模式」）。
 > - 只留一本筆記本 **H3_Toybox**：原本的「數字人」筆記本變成網頁裡的 🗣 數字人模式，「基礎版」筆記本已移除。
 > - **提示詞改寫、生圖、短片規劃全部走 API**（Gemini 或 OpenAI 相容端點），不再下載本地 9B 改寫模型與生圖模型。
 > - 合併了 [shaoyun](https://github.com/shaoyun/minimax-h3-colab) 的 Toybox 簡體介面、UI 改版與 L4 1080P 顯存優化，
@@ -35,7 +35,7 @@
    ![Colab 首頁](docs/images/01_colab_home.png)
    ![從 GitHub 開啟](docs/images/02_open_from_github.png)
 
-2. 只要跑 **① 一鍵部署**：檢查 GPU 與驅動（不符合就停下、什麼都不裝）→ 掛雲端硬碟（第一次跳出授權視窗，按同意）→ 安裝 ComfyUI、2 個節點組與 H3 Toybox → 下載約 38 GB 的影片模型 → 背景啟動 → 出現網頁連結。連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
+2. 只要跑 **① 一鍵部署**：檢查 GPU 與驅動（不符合就停下、什麼都不裝）→ 掛雲端硬碟（第一次跳出授權視窗，按同意）→ 安裝 ComfyUI、節點組與 H3 Toybox → 下載勾選的生產模式（只勾預設的 TurboFusion 約 41 GB）→ 背景啟動 → 出現網頁連結。連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
    - **重跑 ① 就是更新程式並重啟**：已裝的、已下載的模型會跳過。
    - **②** 連結失效或分頁關掉時，重新打開網頁。
    - **③（可選）** 瀏覽器登入的 Google 帳號和 Colab 不同時，改用 cloudflare 網址。⚠️ 網址沒有密碼，拿到的人都能用你的 GPU，不要貼到公開的地方。
@@ -57,17 +57,26 @@
 
 詳細說明在 [`toybox/README.md`](toybox/README.md)。
 
-## 模型（① 會下載，約 38 GB）
+## 生產模式
 
-| 檔案 | 來源 | 大小 |
-|---|---|---|
-| `Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot` | [OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion) | 19.6 GB |
-| `qwen3vl_32b_minimax_h3_nvfp4_awq` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | 14.6 GB |
-| `minimax_h3_video_vae_int8_convrot` | Comfy-Org/MiniMax-H3 | 2.6 GB |
-| `minimax_h3_audio_vae_fp32` | Comfy-Org/MiniMax-H3 | 0.6 GB |
-| 風格／動作 LoRA、語意橋 | [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁） | 約 0.7 GB |
+在 ① 勾選要安裝哪些模式（只下載勾選的），網頁「生產模式」再為每條任務選用哪一個。沒安裝、或這張顯卡跑不動的模式在網頁上會變灰並寫出原因。
 
-主模型是 TriPRISM TurboFusion int8（Sulphur-3、10Eros-Max、Singularity V2 三方合併，LightX2V Turbo-Fusion 與寫實 LoRA 已融合）。LightX2V Turbo-Fusion 本身就含 Pika Flex 0.4 和 turbo v4 0.4，官方說不要再疊這些 LoRA，所以不再另掛 pika flex 與 turbo_v4。一般影片一律全解析度 Euler 8 步、影像位移 12、聲音位移 3，排程用模型作者建議的 beta57。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。
+| 模式 | 模型組合 | 顯卡 | 單獨安裝約 |
+|---|---|---|---|
+| TurboFusion（預設） | [TriPRISM TurboFusion](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion) INT8，掛 MysticXXX 與動作 LoRA；全解析度 8 步 Euler＋beta57 | L4 起 | 41 GB |
+| 原版 | [dseditor](https://github.com/dseditor/minimax-h3-colab) 原版：[PRISM](https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM) INT8＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
+| 高質量 | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8，不掛 LoRA；全解析度 8 步 Euler＋beta57 | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
+| 極致畫質 | TriPRISM dmad_pdmd BF16＋BF16 文字編碼器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
+| 高速 | [FastH3 Omni](https://huggingface.co/FastVideo/FastH3-Omni-Comfy)（G4 用 NVFP4，其他卡用 INT8），**只能用於參考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
+
+- 高質量、極致畫質、高速三種來自 [fxwl/quality-colab](https://github.com/fxwl/minimax-h3-colab/tree/quality-colab)，有幾處不同：
+  - dmad_pdmd 用 beta57 排程，因為同作者的 PRISM_DMAD_PDMD 建議 Euler/Beta57、位移 12/3；fxwl 用的 simple 只是它自己寫明的保守起點。
+  - 高速在非 Blackwell 卡用 INT8 版，不用 FP8：FP8 在 A100 上是模擬運算，在 L4 上又放不下。
+  - FastH3 Omni 是參考生成（Ref2VA）模型，至少要一張圖片或一段影片，純文字、首尾幀會被擋下。
+  - 高質量在 L4 上保留 INT8 VAE 和稀疏注意力，才放得進 22.5 GiB 顯存。
+- TurboFusion 融合的 LightX2V Turbo-Fusion 本身就含 Pika Flex 0.4 和 turbo v4 0.4，官方說不要再疊這些 LoRA，所以它不掛 pika flex 與 turbo_v4；原版保留原本的疊法以便對照。
+- 幾種模式共用的文字編碼器（`qwen3vl_32b_minimax_h3_nvfp4_awq`，極致畫質用 bf16）、VAE 只下載一次；檔案清單在 `toybox/profiles.py`，筆記本與網頁用的是同一份。
+- 影像位移 12、聲音位移 3。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。
 
 ## 踩過的坑（筆記本裡已處理）
 
@@ -85,6 +94,7 @@
 python tools/build_notebooks.py
 ```
 
-- `toybox/WF.json`：一般影片（全解析度單次採樣，Euler＋beta57 8 步）的工作流範本
+- `toybox/profiles.py`：五種生產模式的模型、下載清單與改圖規則（伺服器和筆記本共用）
+- `toybox/WF.json`：一般影片（全解析度單次採樣，Euler＋beta57 8 步）的工作流範本；`toybox/WF_classic.json`：原版（SelfLift）範本
 - `toybox/DH.json`：🗣 數字人的工作流範本（原數字人筆記本的單次採樣流程）
 - `toybox/tests/`：`python -m unittest discover -s toybox/tests`
