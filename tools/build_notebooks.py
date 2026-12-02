@@ -32,6 +32,7 @@ TOYBOX = [
 | ① 一键部署 | 每次开机；**重跑就是更新程序并重启**，已装、已下载的会跳过 |
 | ② 重新打开网页 | 链接失效或标签页关掉时 |
 | ③ cloudflare 网址（可选） | 浏览器登录的 Google 账号和 Colab 不同时 |
+| ④ 保活 | 排了很久的任务（例如 1080P、短片 Agent）想离开时：还有任务就一直跑，Pro+ 关掉浏览器也不断；做完可自动断开省计算单元 |
 | 🔍 看记录 | 出问题时 |
 
 ## 网页功能
@@ -282,6 +283,64 @@ for _ in range(60):
     if m:
         url = m.group(0); break
 print('👉 H3 Toybox：', url or '（没拿到网址，看 /content/cloudflared.log）')
+"""),
+    code("""#@title ④ 保活：还有任务就一直跑，关掉浏览器也不会断（Colab Pro+ 后台执行）
+#@markdown 排好任务后跑这格：只要还有视频在排队／生成／接回原片，或短片 Agent 还在做，这格就一直跑，
+#@markdown Colab 不会因为空闲断开；Pro+ 在这格运行时关掉浏览器也会继续。全部做完、再空闲下面的分钟数后，这格自己结束。
+#@markdown 想提前停：按这格左边的 ⏹。这格在跑时 ①②③ 要等它停下才能跑。
+IDLE_MINUTES = 10  #@param {type:"integer"}
+#@markdown **做完后断开运行时**（停止消耗计算单元）。只在作品存到云端硬盘时才会断开，否则只结束这格。
+DISCONNECT_WHEN_DONE = False  #@param {type:"boolean"}
+import json, time, urllib.request
+
+
+def get(url):
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return json.loads(r.read())
+
+
+BUSY_JOB = {'queued', 'submitting', 'running', 'joining'}
+BUSY_RUN = {'queued', 'planning', 'generating'}
+idle_since = fail_since = None
+last = ''
+while True:
+    now = time.time()
+    try:
+        # 读 /api/jobs 也会让 Toybox 收下做完的视频：浏览器关着时就靠这里更新任务状态
+        jobs = get('http://127.0.0.1:8190/api/jobs')
+        runs = get('http://127.0.0.1:8190/api/agent/runs')
+        q = get('http://127.0.0.1:8188/queue')
+        fail_since = None
+    except Exception as e:
+        fail_since = fail_since or now
+        if now - fail_since > 600:
+            print(time.strftime('%H:%M'), '连续 10 分钟连不上 ComfyUI／H3 Toybox，保活结束。重跑 ① 重启，或跑 🔍 看记录。', e)
+            break
+        time.sleep(30)
+        continue
+    n_job = sum(j.get('status') in BUSY_JOB for j in jobs)
+    n_run = sum(r.get('status') in BUSY_RUN for r in runs)
+    n_q = len(q.get('queue_running', [])) + len(q.get('queue_pending', []))
+    line = f'视频任务 {n_job}｜短片 Agent {n_run}｜ComfyUI 队列 {n_q}'
+    if line != last:
+        print(time.strftime('%H:%M'), line, flush=True)
+        last = line
+    if n_job or n_run or n_q:
+        idle_since = None
+    else:
+        idle_since = idle_since or now
+        if now - idle_since >= IDLE_MINUTES * 60:
+            print(time.strftime('%H:%M'), f'✅ 全部做完，已空闲 {IDLE_MINUTES} 分钟，保活结束')
+            break
+    time.sleep(60)
+if DISCONNECT_WHEN_DONE:
+    data = str(globals().get('DATA', ''))
+    if data.startswith('/content/drive/'):
+        print('作品在云端硬盘（', data, '），断开运行时…')
+        from google.colab import runtime
+        runtime.unassign()
+    else:
+        print('⚠️ 作品不在云端硬盘（', data or '没跑过 ①', '），为了不丢东西，不自动断开')
 """),
     code("""#@title 🔍 出问题时跑这格：看 GPU、安装、ComfyUI 与 H3 Toybox 的记录
 import subprocess
