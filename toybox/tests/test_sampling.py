@@ -80,6 +80,9 @@ class GraphTest(unittest.TestCase):
     def test_extension_rewires_positive(self):
         wf, _ = self.build(task="I2VA", src_job={"tail_name": "tail.mp4"})
         self.assertEqual(wf[scope["N_SAMPLER"]]["inputs"]["positive"], ["mc", 0])
+        # H3 Motion Context 0.8.0 made these required; the pre-0.8 behavior is pinned without Geiru drop
+        mc = wf["mc"]["inputs"]
+        self.assertEqual((mc["hold"], mc["geiru_drop"], mc["sound_release"]), ("pinned", False, 12))
         self.assertEqual(dangling(wf), [])
 
 

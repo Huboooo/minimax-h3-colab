@@ -88,7 +88,11 @@ DEFAULT_CONFIG = {
     },
     "intensity_multipliers": {"low": 0.6, "mid": 1.0, "high": 1.3},
     # extension (H3 Motion Context): frames of the source tail pinned into the new clip
-    "extend": {"context_length": "22", "audio_context_length": 24, "tail_seconds": 3.0},
+    # hold / geiru_drop / sound_release are required by H3 Motion Context 0.8.0+. pinned + no Geiru drop is the
+    # pre-0.8 behavior: the join after sampling appends the new clip to the whole source, so the source's last
+    # frames must stay the ones carried over.
+    "extend": {"context_length": "22", "audio_context_length": 24, "tail_seconds": 3.0,
+               "hold": "pinned", "geiru_drop": False, "sound_release": 12},
     # 🤖 短片 Agent: the planner that turns refs + one instruction into a segment contract
     "agent": {
         "provider": "gemini",
@@ -1349,6 +1353,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
         wf["mc"] = {"class_type": "MiniMaxH3MotionContext", "inputs": {
             "conditioning": [N_BRIDGE, 0], "vae": [N_VAE, 0], "latent": [N_COND, 1],
             "context_length": str(ext["context_length"]), "audio_context_length": int(ext["audio_context_length"]),
+            "hold": ext["hold"], "geiru_drop": bool(ext["geiru_drop"]), "sound_release": int(ext["sound_release"]),
             "context_frames": ["ec", 0], "audio_vae": [N_AVAE, 0], "context_audio": ["ec", 1]}}
         wf[N_SAMPLER]["inputs"]["positive"] = ["mc", 0]
         wf["mt"] = {"class_type": "MiniMaxH3MotionContextTrim", "inputs": {
