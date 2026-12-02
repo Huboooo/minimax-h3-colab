@@ -342,8 +342,8 @@ if DISCONNECT_WHEN_DONE:
     else:
         print('⚠️ 作品不在云端硬盘（', data or '没跑过 ①', '），为了不丢东西，不自动断开')
 """),
-    code("""#@title 🔍 出问题时跑这格：看 GPU、安装、ComfyUI 与 H3 Toybox 的记录
-import subprocess
+    code("""#@title 🔍 出问题时跑这格：看 GPU、环境、注意力、安装、ComfyUI 与 H3 Toybox 的记录
+import subprocess, sys
 
 
 def tail(path, n=2000):
@@ -355,11 +355,55 @@ def tail(path, n=2000):
 
 print(subprocess.run(['nvidia-smi'], capture_output=True, text=True).stdout)
 print(subprocess.run(['free', '-g'], capture_output=True, text=True).stdout)
+
+# ComfyUI 用的就是这个 Python：版本以这里为准（不是 CUDA Toolkit 的版本）
+PROBE = '''
+import torch, importlib.metadata as md
+def v(p):
+    try:
+        return md.version(p)
+    except Exception:
+        return "没装"
+cap = torch.cuda.get_device_capability(0) if torch.cuda.is_available() else (0, 0)
+print(torch.__version__, torch.version.cuda, f"{cap[0]}{cap[1]}", torch.cuda.get_device_name(0) if cap[0] else "无 GPU")
+print(" | ".join(f"{p} {v(p)}" for p in ("comfy-kitchen", "comfy-aimdo", "triton", "sageattention")))
+'''
+probe = subprocess.run([sys.executable, '-c', PROBE], capture_output=True, text=True)
+print('---- 环境 ----')
+if probe.returncode:
+    print(probe.stderr[-1500:])
+else:
+    first, pkgs = probe.stdout.splitlines()[:2]
+    torch_v, cuda_v, sm, gpu = first.split(' ', 3)
+    print(f'PyTorch {torch_v}｜CUDA {cuda_v}｜{gpu}（sm_{sm}）')
+    print(pkgs)
+    major, minor = (int(x) for x in torch_v.split('+')[0].split('.')[:2])
+    if (major, minor) >= (2, 14):
+        print('⚠️ 社区回报 PyTorch 2.14 起配上 ComfyUI 的 Comfy Compiler，H3 可能每步慢好几倍（ComfyUI issue #16134）。'
+              '看上面 nvidia-smi：功耗顶到上限、GPU-Util 100% 就是正常在算；功耗很低却很慢才可能是这个问题。')
+    if sm in ('80', '86'):
+        print('⚠️ 这是 Ampere 卡（A100 等）：稀疏注意力的快内核不支持它，可能走较慢的 Triton 路径，或退回完整注意力。看下面「注意力」记录。')
+
+log = tail('/content/comfyui.log', 10**7).splitlines()
+print('---- 注意力（comfyui.log 里和注意力、稀疏、编译有关的行）----')
+attn_keys = ('pytorch version', 'device:', 'attention', 'kitchen', 'compiler', 'aimdo', 'sparse', 'sol-attn', 'sol_attn', 'fallback')
+seen, picked = set(), []
+for line in reversed(log):
+    low = line.lower()
+    if any(k in low for k in attn_keys) and line not in seen:
+        seen.add(line)
+        picked.append(line)
+    if len(picked) >= 30:
+        break
+print('\\n'.join(reversed(picked)) or '（没有相关记录）')
+sparse_lines = sum(any(k in l.lower() for k in ('sparse', 'sol-attn', 'sol_attn')) for l in log)
+print(f'→ 记录里提到稀疏注意力 {sparse_lines} 次。用「稀疏（快）」或基础模式跑完一条后还是 0 次，表示稀疏注意力没有真的生效。')
+
 print('---- 安装（/content/h3_setup.log）----')
 print(tail('/content/h3_setup.log', 1500))
 print('---- ComfyUI（/content/comfyui.log，只列重点）----')
 keys = ('error', 'Error', 'Traceback', 'out of memory', 'Prompt executed', 'IMPORT FAILED')
-print('\\n'.join(l for l in tail('/content/comfyui.log', 10**7).splitlines() if any(k in l for k in keys))[-4000:])
+print('\\n'.join(l for l in log if any(k in l for k in keys))[-4000:])
 print('---- H3 Toybox（/content/toybox.log）----')
 print(tail('/content/toybox.log'))
 """),
