@@ -143,17 +143,49 @@ async function folderAction(body) {
   renderLibrary();
 }
 
+// Files go up in 1 MB pieces (like Colab's own uploader): one big request through Colab's port proxy can
+// stall with no answer; a piece that takes too long is retried, and the toast shows how far it got.
+const UPLOAD_PIECE = 1 << 20, PIECE_TIMEOUT = 60000, PIECE_TRIES = 3;
+
+async function uploadPiece(headers, body) {
+  for (let attempt = 1; ; attempt++) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), PIECE_TIMEOUT);
+    try {
+      const r = await fetch("api/upload", { method: "POST", body, headers, signal: ctl.signal });
+      const data = await r.json().catch(() => ({ error: `服务器没有返回数据（${r.status} ${r.statusText}）` }));
+      if (!r.ok || data.error) throw Object.assign(new Error(data.error || r.statusText), { fatal: r.ok || r.status < 500 });
+      return data;
+    } catch (e) {
+      if (e.fatal || attempt >= PIECE_TRIES) throw e.name === "AbortError" ? new Error("连接超时，网络太慢或 Colab 连线断了") : e;
+      await new Promise(res => setTimeout(res, 1000 * attempt));
+    } finally { clearTimeout(timer); }
+  }
+}
+
+async function uploadFile(f) {
+  if (!f.size) throw new Error("文件是空的");
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  const base = { "X-Filename": encodeURIComponent(f.name), "X-Folder": state.folder || "", "X-Upload-Id": id,
+                 "X-Total": String(f.size), "Content-Type": "application/octet-stream" };
+  for (let offset = 0; ; offset += UPLOAD_PIECE) {
+    const piece = f.slice(offset, offset + UPLOAD_PIECE);
+    const reply = await uploadPiece({ ...base, "X-Offset": String(offset) }, piece);
+    if (reply.id) return reply;  // the last piece comes back as the library item
+    toast(`上传中：${f.name} ${Math.round(reply.received / f.size * 100)}%`);
+  }
+}
+
 async function uploadFiles(files) {
+  let done = 0;
   for (const f of files) {
     try {
       toast(`上传中：${f.name}`);
-      const item = await api("api/upload", f, { "X-Filename": encodeURIComponent(f.name), "X-Folder": state.folder || "",
-        "Content-Type": "application/octet-stream" });
-      state.library.unshift(item);
+      state.library.unshift(await uploadFile(f));
+      done++;
+      renderLibrary();
     } catch (e) { toast(`${f.name} 上传失败：${e.message}`, true); }
   }
-  renderLibrary();
-  toast("上传完成 ✨");
+  if (done) toast(done > 1 ? `上传完成 ✨（${done} 个）` : "上传完成 ✨");
 }
 
 // ------------------------------------------------------------ tray + labels

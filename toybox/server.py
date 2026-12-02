@@ -23,6 +23,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -715,6 +716,53 @@ def add_asset(cfg, filename, body, folder=None, *, from_job=None):
         index = library_index()
         index.insert(0, item)
         save_json(LIBRARY / "library.json", index)
+    return item
+
+
+# Uploads arrive in pieces (1 MB each from the page, like Colab's own uploader): one big request through Colab's
+# port proxy can stall with nothing to show for it, a piece that stalls is retried. Pieces collect on local disk;
+# only the finished file goes to the library (on Drive).
+UPLOADS = Path(tempfile.gettempdir()) / "h3toybox_uploads"
+UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+MAX_UPLOAD = 4 << 30
+UPLOAD_LOCK = threading.Lock()
+FINISHED_UPLOADS = {}  # upload id -> library item, so a retried last piece gets the same answer
+
+
+def upload_piece(cfg, upload_id, offset, total, body, name, folder=None):
+    """Store one piece at its offset; the last one turns the file into a library item.
+    Returns {"received": bytes so far} until then. A repeated piece (a retry after a lost answer) is accepted."""
+    if not UPLOAD_ID.fullmatch(upload_id or ""):
+        raise ValueError("上传编号不对，请重新上传")
+    if total <= 0:
+        raise ValueError("文件是空的")
+    if total > MAX_UPLOAD:
+        raise ValueError("文件太大（最多 4 GB）")
+    ext = Path(name).suffix.lower()
+    if ext not in IMAGE_EXT | VIDEO_EXT | AUDIO_EXT:  # say so on the first piece, not after the whole file
+        raise ValueError(f"不支持的文件格式：{ext}")
+    part = UPLOADS / upload_id
+    with UPLOAD_LOCK:
+        if upload_id in FINISHED_UPLOADS:
+            return FINISHED_UPLOADS[upload_id]
+        UPLOADS.mkdir(parents=True, exist_ok=True)
+        size = part.stat().st_size if part.exists() else 0
+        if offset + len(body) <= size:  # already have this piece
+            return {"received": size}
+        if offset != size:
+            raise ValueError(f"上传中断了（第 {offset} 字节接不上已收到的 {size} 字节），请重新上传")
+        with open(part, "ab") as f:
+            f.write(body)
+        size += len(body)
+        if size < total:
+            return {"received": size}
+        data = part.read_bytes()
+    try:
+        item = add_asset(cfg, name, data, folder)
+    finally:  # pieces never outlive the upload, finished or failed
+        part.unlink(missing_ok=True)
+    with UPLOAD_LOCK:
+        FINISHED_UPLOADS[upload_id] = item
     return item
 
 
@@ -2492,6 +2540,9 @@ class Handler(BaseHTTPRequestHandler):
                 name = urllib.parse.unquote(self.headers.get("X-Filename", "upload"))
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 folder = urllib.parse.unquote(self.headers.get("X-Folder", "")) or None
+                if self.headers.get("X-Upload-Id"):  # one piece of a larger upload
+                    return self.send_json(upload_piece(cfg, self.headers["X-Upload-Id"], int(self.headers.get("X-Offset", 0)),
+                                                       int(self.headers.get("X-Total", 0)), body, name, folder))
                 return self.send_json(add_asset(cfg, name, body, folder))
             b = self.body_json()
             routes = {
