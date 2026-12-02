@@ -5,12 +5,12 @@
 - `server.py`：單檔、只用標準庫＋PIL＋av 的 HTTP 伺服器，驅動 ComfyUI，也呼叫改寫、生圖、規劃的 API
 - `static/`：網頁（`index.html`、`app.js`、`style.css`）
 - `profiles.py`：五種生產模式（見下方「🎛 生產模式」），筆記本也 import 它來決定下載清單
-- `WF.json`：一般影片工作流範本（全解析度單次採樣：SamplerCustom＋beta57 8 步）；`WF_classic.json`：原版範本（SelfLift）；`DH.json`：🗣 數字人工作流範本（KSampler）
+- `WF.json`：一般影片工作流範本（全解析度單次採樣：SamplerCustom＋BasicScheduler simple 8 步）；`WF_classic.json`：基礎模式範本（SelfLift）；`DH.json`：🗣 數字人工作流範本（KSampler）
 - `directional_skills/`：內建導演 Skill（產品廣告）；`tests/`：`python -m unittest discover -s toybox/tests`
 
 ## Colab
 
-只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、節點組（勾了原版才裝 SelfLift）、T8 導演 Skill 與這個 repo → 下載勾選的生產模式（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
+只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、節點組（勾了基礎才裝 SelfLift）、T8 導演 Skill 與這個 repo → 下載勾選的生產模式（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
 
 - **重跑 ① 就是更新程式並重啟**：`git pull` 這個 repo 與各節點組，已裝的套件、已下載的模型會跳過。
 - **②** 只重開網頁連結；**③（可選）** cloudflare 網址（沒有密碼，不要公開分享）；**🔍** 看紀錄。
@@ -108,15 +108,15 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 
 ## 🎛 生產模式
 
-模式定義都在 `profiles.py` 的 `PROFILES`：主模型、文字編碼器、影片 VAE、LoRA、稀疏注意力、語意橋、排程、步數、顯存門檻。
+模式定義都在 `profiles.py` 的 `PROFILES`：主模型、文字編碼器、影片 VAE、LoRA、稀疏注意力、語意橋、排程、步數、顯存門檻。`ORDER` 按推測的畫質從高到低排：極致畫質（dmad_pdmd BF16）、高質量（dmad_pdmd INT8）、標準（TurboFusion INT8）、基礎（PRISM INT8＋SelfLift）、高速（FastH3 Omni）；預設仍是標準（`DEFAULT`），沒裝時才選排最前面的可用模式。
 
-- **可用性**：`profile_list()` 用 ① 寫進 `config.json` 的 `gpu`（名稱、compute capability、顯存、記憶體）判斷跑不跑得動，再看 `ComfyUI/models` 裡檔案在不在、需要的節點（原版的 `SelfLiftH3Sampler`）有沒有裝。網頁拿到每個模式的 `available` 與 `reason`。
-- **改圖**：`build_generate()` 照模式選範本（原版用 `WF_classic.json`，其他用 `WF.json`），把請求的節點（參考素材、延伸的氣鎖、動作 LoRA）接好後，最後呼叫 `profiles.apply()`。它依**節點類型**改：換 UNETLoader、CLIPLoader、影片 VAELoader 的檔名；不掛 LoRA 的模式旁路所有 LoraLoaderModelOnly；關稀疏注意力時旁路 BlockSparseAttention 與 ModelAttentionBackend；不用語意橋時旁路 Apply、刪掉 Config；beta57 換成 BetaSamplingScheduler（alpha 0.5、beta 0.7），simple 換成 BasicScheduler；原版的 SelfLift 設成 8 步、低清 4 步。種子由 `profiles.set_seed()` 寫進 SamplerCustom、SelfLift 或 KSampler。
-- **顯存**：低於 32 GiB（L4 是 22.5）時一律用 INT8 影片 VAE 並保留稀疏注意力，所以高質量在 L4 上也能跑；32 GiB 以上的卡才照 fxwl 用 FP16 VAE、關稀疏注意力。
+- **可用性**：`profile_list()` 用 ① 寫進 `config.json` 的 `gpu`（名稱、compute capability、顯存、記憶體）判斷跑不跑得動，再看 `ComfyUI/models` 裡檔案在不在、需要的節點（基礎的 `SelfLiftH3Sampler`）有沒有裝。網頁拿到每個模式的 `available` 與 `reason`。
+- **改圖**：`build_generate()` 照模式選範本（基礎用 `WF_classic.json`，其他用 `WF.json`），把請求的節點（參考素材、延伸的氣鎖、動作 LoRA）接好後，最後呼叫 `profiles.apply()`。它依**節點類型**改：換 UNETLoader、CLIPLoader、影片 VAELoader 的檔名；不掛 LoRA 的模式旁路所有 LoraLoaderModelOnly；關稀疏注意力時旁路 BlockSparseAttention 與 ModelAttentionBackend；不用語意橋時旁路 Apply、刪掉 Config；beta57 換成 BetaSamplingScheduler（alpha 0.5、beta 0.7），simple 換成 BasicScheduler；基礎的 SelfLift 設成 8 步、低清 4 步。種子由 `profiles.set_seed()` 寫進 SamplerCustom、SelfLift 或 KSampler。
+- **顯存**：低於 32 GiB（L4 是 22.5）時一律用 INT8 影片 VAE 並保留稀疏注意力，所以高質量在 L4 上也能跑；32 GiB 以上的卡才照 fxwl 用 FP16 VAE、關稀疏注意力。標準（TurboFusion）除了主模型，設定和高質量完全一樣（不掛 LoRA、不用語意橋），方便一對一比較；目前只有基礎掛 LoRA，動作強度也只對它有效。
 - **只能參考生成**：高速（FastH3 Omni）是 Ref2VA 模型，純文字、首尾幀或沒有參考素材時，伺服器直接擋下並說明；網頁也把它在這些模式下變灰。短片 Agent 沒有參考圖時不能用它。
-- **🗣 數字人**：`DH.json` 同樣經過 `profiles.apply(kind="dh")`，換模型、按模式關稀疏注意力；原版用 res_multistep 6 步（原數字人筆記本的設定），其他模式 Euler 8 步。
+- **🗣 數字人**：`DH.json` 同樣經過 `profiles.apply(kind="dh")`，換模型、按模式關稀疏注意力；基礎用 res_multistep 6 步（原數字人筆記本的設定），其他模式 Euler 8 步。
 - **紀錄**：任務記下 `profile`，任務卡顯示模式名稱，「加載參數」會選回它；短片 Agent 的 run 記下模式，每一段都沿用。每種模式各自學每步秒數（`stats.json` 的 `step_<模式>`）。
-- 為什麼一般影片用 beta57：影像位移 12、8 步時，simple 的最後一步從 sigma 0.63 直接降到 0，beta57 從 0.24，低噪聲段多了步數，細節比較長得出來；這也是 TurboFusion 和 PRISM_DMAD_PDMD 作者建議的排程。高速照 FastH3 驗證用的 Euler＋simple。
+- 採樣：標準、高質量、極致畫質、高速都照 fxwl 與 FastH3 驗證用的 Euler＋simple、8 步。`apply()` 也支援 `schedule: "beta57"`（BetaSamplingScheduler，alpha 0.5、beta 0.7，等於 RES4LYF 的 beta57）：位移 12、8 步時 simple 的最後一步從 sigma 0.63 直接降到 0，beta57 從 0.24，低噪聲段步數較多；同作者的 PRISM_DMAD_PDMD 建議它，想比較時改 `PROFILES` 就好。
 
 ## 📁 素材庫資料夾
 
@@ -125,6 +125,7 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 ## 💾 資料放在哪裡
 
 做出來的東西都放在 `H3TOYBOX_DATA`：① 勾 `SAVE_TO_DRIVE`（預設）時是「我的雲端硬碟/H3Toybox」，否則是 `/content/h3toybox_data`。
+勾了卻掛不上雲端硬碟時 ① 會停下（以前會悄悄改存暫存空間，網頁看起來像第一次用）；掛上後印出找到幾個素材、幾條生成紀錄。作品不在雲端硬碟時（`ON_DRIVE` 為假），網頁右上角會出現紅色提示。
 裡面有 `library/`（含 `folders.json`）、`outputs/`、`output/H3Toybox/`（ComfyUI 直接寫入）、`jobs.json`、`agent_runs.json`、`stats.json`、`config.json`。
 
 API 金鑰：① 勾 `SAVE_API_KEYS` 時存在 `DATA/secrets.json`，預設不勾，只放在執行階段的 `/content/h3toybox_secrets.json`。

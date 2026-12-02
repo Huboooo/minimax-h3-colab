@@ -1,7 +1,7 @@
 # MiniMax H3 × ComfyUI on Google Colab：H3 Toybox
 
 > 這是 [dseditor/minimax-h3-colab](https://github.com/dseditor/minimax-h3-colab) 的 fork：
-> - **多種生產模式**：TurboFusion（預設）、原版、高質量、極致畫質、高速。在 ① 勾選要安裝的，網頁上每條任務再選（見下方「生產模式」）。
+> - **多種生產模式**：極致畫質、高質量、標準（預設）、基礎、高速，名稱後面括號是模型組合。在 ① 勾選要安裝的，網頁上每條任務再選（見下方「生產模式」）。
 > - 只留一本筆記本 **H3_Toybox**：原本的「數字人」筆記本變成網頁裡的 🗣 數字人模式，「基礎版」筆記本已移除。
 > - **提示詞改寫、生圖、短片規劃全部走 API**（Gemini 或 OpenAI 相容端點），不再下載本地 9B 改寫模型與生圖模型。
 > - 合併了 [shaoyun](https://github.com/shaoyun/minimax-h3-colab) 的 Toybox 簡體介面、UI 改版與 L4 1080P 顯存優化，
@@ -35,7 +35,7 @@
    ![Colab 首頁](docs/images/01_colab_home.png)
    ![從 GitHub 開啟](docs/images/02_open_from_github.png)
 
-2. 只要跑 **① 一鍵部署**：檢查 GPU 與驅動（不符合就停下、什麼都不裝）→ 掛雲端硬碟（第一次跳出授權視窗，按同意）→ 安裝 ComfyUI、節點組與 H3 Toybox → 下載勾選的生產模式（只勾預設的 TurboFusion 約 41 GB）→ 背景啟動 → 出現網頁連結。連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
+2. 只要跑 **① 一鍵部署**：檢查 GPU 與驅動（不符合就停下、什麼都不裝）→ 掛雲端硬碟（第一次跳出授權視窗，按同意）→ 安裝 ComfyUI、節點組與 H3 Toybox → 下載勾選的生產模式（只勾預設的標準約 41 GB）→ 背景啟動 → 出現網頁連結。連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
    - **重跑 ① 就是更新程式並重啟**：已裝的、已下載的模型會跳過。
    - **②** 連結失效或分頁關掉時，重新打開網頁。
    - **③（可選）** 瀏覽器登入的 Google 帳號和 Colab 不同時，改用 cloudflare 網址。⚠️ 網址沒有密碼，拿到的人都能用你的 GPU，不要貼到公開的地方。
@@ -61,20 +61,22 @@
 
 在 ① 勾選要安裝哪些模式（只下載勾選的），網頁「生產模式」再為每條任務選用哪一個。沒安裝、或這張顯卡跑不動的模式在網頁上會變灰並寫出原因。
 
-| 模式 | 模型組合 | 顯卡 | 單獨安裝約 |
+| 模式（按推測的畫質從高到低） | 模型組合 | 顯卡 | 單獨安裝約 |
 |---|---|---|---|
-| TurboFusion（預設） | [TriPRISM TurboFusion](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion) INT8，掛 MysticXXX 與動作 LoRA；全解析度 8 步 Euler＋beta57 | L4 起 | 41 GB |
-| 原版 | [dseditor](https://github.com/dseditor/minimax-h3-colab) 原版：[PRISM](https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM) INT8＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
-| 高質量 | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8，不掛 LoRA；全解析度 8 步 Euler＋beta57 | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
-| 極致畫質 | TriPRISM dmad_pdmd BF16＋BF16 文字編碼器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
-| 高速 | [FastH3 Omni](https://huggingface.co/FastVideo/FastH3-Omni-Comfy)（G4 用 NVFP4，其他卡用 INT8），**只能用於參考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
+| 極致畫質（dmad_pdmd BF16） | TriPRISM dmad_pdmd BF16＋BF16 文字編碼器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
+| 高質量（dmad_pdmd INT8） | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8，不掛 LoRA；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
+| 標準（TurboFusion INT8，預設） | [TriPRISM TurboFusion](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion) INT8，不掛 LoRA；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
+| 基礎（PRISM INT8＋SelfLift） | [dseditor](https://github.com/dseditor/minimax-h3-colab) 原版的組合：[PRISM](https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM) INT8＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
+| 高速（FastH3 Omni） | [FastH3 Omni](https://huggingface.co/FastVideo/FastH3-Omni-Comfy)（G4 用 NVFP4，其他卡用 INT8），**只能用於參考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
+- 畫質排序是依模型精度與採樣設定推測，還沒有實測對比；L4 上最值得比的是高質量和標準。
 - 高質量、極致畫質、高速三種來自 [fxwl/quality-colab](https://github.com/fxwl/minimax-h3-colab/tree/quality-colab)，有幾處不同：
-  - dmad_pdmd 用 beta57 排程，因為同作者的 PRISM_DMAD_PDMD 建議 Euler/Beta57、位移 12/3；fxwl 用的 simple 只是它自己寫明的保守起點。
+  - 採樣和 fxwl 一樣用 Euler＋simple、8 步；標準也跟著用，和高質量保持只差主模型。（同作者的 PRISM_DMAD_PDMD 建議 Beta57，要換回來只要改 `profiles.py` 裡的 `schedule`。）
   - 高速在非 Blackwell 卡用 INT8 版，不用 FP8：FP8 在 A100 上是模擬運算，在 L4 上又放不下。
   - FastH3 Omni 是參考生成（Ref2VA）模型，至少要一張圖片或一段影片，純文字、首尾幀會被擋下。
   - 高質量在 L4 上保留 INT8 VAE 和稀疏注意力，才放得進 22.5 GiB 顯存。
-- TurboFusion 融合的 LightX2V Turbo-Fusion 本身就含 Pika Flex 0.4 和 turbo v4 0.4，官方說不要再疊這些 LoRA，所以它不掛 pika flex 與 turbo_v4；原版保留原本的疊法以便對照。
+- 標準和高質量除了主模型，其他設定完全一樣（不掛 LoRA、不用語意橋、同樣的 VAE 與稀疏注意力規則），兩者可以一對一比較。動作強度只對基礎有效。
+- 標準用的 TurboFusion 融合的 LightX2V Turbo-Fusion 本身就含 Pika Flex 0.4 和 turbo v4 0.4，官方說不要再疊這些 LoRA，所以標準不再另掛任何 LoRA；基礎保留原本的疊法以便對照。
 - 幾種模式共用的文字編碼器（`qwen3vl_32b_minimax_h3_nvfp4_awq`，極致畫質用 bf16）、VAE 只下載一次；檔案清單在 `toybox/profiles.py`，筆記本與網頁用的是同一份。
 - 影像位移 12、聲音位移 3。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。
 
@@ -85,6 +87,7 @@
 | cloudflare 網址卡在載入畫面 | 通道輸出接 PIPE 沒人讀，塞滿就停 | 輸出改寫進檔案 |
 | 驅動版本太舊 | int8 ConvRot 需要 CUDA 13（驅動 580 以上） | ① 先檢查，不符就停下 |
 | 生成影片存到雲端硬碟失敗 | ComfyUI 不允許存到 output 外的連結路徑 | 直接把 output 資料夾設在雲端硬碟 |
+| 網頁打開是空的，以前的作品不見了 | 雲端硬碟沒掛上，① 悄悄改存暫存空間；或授權了另一個 Google 帳號 | ① 掛不上就停下，並印出找到幾個素材與紀錄；網頁右上角提示作品是否在雲端硬碟 |
 
 ## 給維護者
 
@@ -95,6 +98,6 @@ python tools/build_notebooks.py
 ```
 
 - `toybox/profiles.py`：五種生產模式的模型、下載清單與改圖規則（伺服器和筆記本共用）
-- `toybox/WF.json`：一般影片（全解析度單次採樣，Euler＋beta57 8 步）的工作流範本；`toybox/WF_classic.json`：原版（SelfLift）範本
+- `toybox/WF.json`：一般影片（全解析度單次採樣，Euler＋simple 8 步）的工作流範本；`toybox/WF_classic.json`：基礎（SelfLift）範本
 - `toybox/DH.json`：🗣 數字人的工作流範本（原數字人筆記本的單次採樣流程）
 - `toybox/tests/`：`python -m unittest discover -s toybox/tests`

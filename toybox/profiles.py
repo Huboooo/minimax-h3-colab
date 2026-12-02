@@ -34,31 +34,35 @@ CLASSIC_EXTRA = [  # the original project's stack on top of TOYBOX_LORAS
 # big-card setups drop for quality; otherwise the 21 GB models don't leave room for 720P/1080P sampling.
 SMALL_GPU_GIB = 32
 
-ORDER = ("turbofusion", "classic", "balanced", "quality", "speed")
+# Listed by expected picture quality, best first (an estimate, not a benchmark); the default stays turbofusion
+# Native modes sample Euler + simple, as fxwl/quality-colab and FastH3's validation do; apply() also knows
+# "beta57" (core BetaSamplingScheduler at alpha 0.5, beta 0.7) should a mode want it back.
+ORDER = ("quality", "balanced", "turbofusion", "classic", "speed")
 PROFILES = {
     "turbofusion": {
-        "label": "TurboFusion", "desc": "TriPRISM TurboFusion INT8（LightX2V 加速已融合），挂 MysticXXX 与动作 LoRA",
+        # the same setup as balanced, only the main model differs, so the two compare one-to-one
+        "label": "标准（TurboFusion INT8）", "desc": "TriPRISM TurboFusion INT8（LightX2V 加速已融合），不挂 LoRA，Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
         "unet": (TURBOFUSION, "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors"),
-        "te": "nvfp4", "vae": "int8", "loras": "toybox", "sparse": True, "bridge": True,
-        "schedule": "beta57", "steps": 8, "dh": ("euler", 8)},
+        "te": "nvfp4", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
+        "schedule": "simple", "steps": 8, "dh": ("euler", 8)},
     "classic": {
-        "label": "原版", "desc": "dseditor 原版：PRISM INT8 + pika flex、turbo_v4，SelfLift 低清 4 步 + 高清 4 步",
+        "label": "基础（PRISM INT8＋SelfLift）", "desc": "dseditor 原版的组合：PRISM INT8 + pika flex、turbo_v4，SelfLift 低清 4 步 + 高清 4 步",
         "template": "WF_classic.json", "nodes": ("SelfLiftH3Sampler",),
         "unet": (PRISM, "Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors"),
         "te": "nvfp4", "vae": "int8", "loras": "classic", "sparse": True, "bridge": True,
         "schedule": "selflift", "steps": 8, "low_steps": 4, "dh": ("res_multistep", 6)},
     "balanced": {
-        "label": "高质量", "desc": "TriPRISM dmad_pdmd INT8，不挂 LoRA；大显存卡用 FP16 VAE、关稀疏注意力",
+        "label": "高质量（dmad_pdmd INT8）", "desc": "TriPRISM dmad_pdmd INT8，不挂 LoRA，Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
         "unet": (TRIPRISM, "Sulphur3_10ErosMax_SingularityV2_TriPRISM_dmad_pdmd_realism_int8_convrot.safetensors"),
         "te": "nvfp4", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
-        "schedule": "beta57", "steps": 8, "dh": ("euler", 8)},
+        "schedule": "simple", "steps": 8, "dh": ("euler", 8)},
     "quality": {
-        "label": "极致画质", "desc": "TriPRISM dmad_pdmd BF16 + BF16 文本编码器 + FP16 VAE，不挂 LoRA",
+        "label": "极致画质（dmad_pdmd BF16）", "desc": "TriPRISM dmad_pdmd BF16 + BF16 文本编码器 + FP16 VAE，不挂 LoRA",
         "unet": (TRIPRISM, "Sulphur3_10ErosMax_SingularityV2_TriPRISM_dmad_pdmd_realism_bf16.safetensors"),
         "te": "bf16", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
-        "schedule": "beta57", "steps": 8, "dh": ("euler", 8), "min_vram": 75, "min_ram": 48},
+        "schedule": "simple", "steps": 8, "dh": ("euler", 8), "min_vram": 75, "min_ram": 48},
     "speed": {
-        "label": "高速", "desc": "FastH3 Omni，不挂 LoRA；只能用于参考生成（至少一张图片或一段视频）",
+        "label": "高速（FastH3 Omni）", "desc": "FastH3 Omni，不挂 LoRA；只能用于参考生成（至少一张图片或一段视频）",
         # Blackwell runs NVFP4 natively; elsewhere FP8 is emulated (A100) or too big (L4), INT8 is native everywhere
         "unet": ("FastVideo/FastH3-Omni-Comfy", "diffusion_models/fasth3_omniref_8step_pruned_int8_convrot.safetensors"),
         "unet_blackwell": ("FastVideo/FastH3-Omni-NVFP4-QAD-Comfy", "fasth3_omniref_qad_nvfp4_comfy.safetensors"),
@@ -142,10 +146,9 @@ def available(gpu, has_file, has_node):
 
 
 def default_mode(modes):
-    for m in modes:
-        if m["available"]:
-            return m["id"]
-    return DEFAULT
+    """标准 when it is installed, else the best available mode."""
+    usable = [m["id"] for m in modes if m["available"]]
+    return DEFAULT if DEFAULT in usable or not usable else usable[0]
 
 
 # ---------------------------------------------------------------- graph rewiring

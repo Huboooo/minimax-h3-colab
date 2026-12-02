@@ -103,10 +103,21 @@ class VideoGraphTest(unittest.TestCase):
         self.assertEqual(wf[scope["N_SAMPLER"]]["inputs"]["upscaler_model"],
                          "minimax_h3_latent_upscaler_3d_fp16_V2.safetensors")
 
-    def test_turbofusion_is_unchanged_by_modes(self):
-        wf, _ = build("turbofusion", L4)
-        loras = [n["inputs"]["lora_name"] for n in wf.values() if n["class_type"] == "LoraLoaderModelOnly"]
-        self.assertEqual(loras, ["MysticXXX_MMH3-V2.safetensors"])  # intensity off: action LoRAs bypassed
+    def test_standard_matches_balanced_except_the_model(self):
+        same = ("te", "vae", "loras", "sparse", "bridge", "schedule", "steps", "dh")
+        for gpu in (L4, A100_80, G4):
+            std, bal = profiles.spec("turbofusion", gpu), profiles.spec("balanced", gpu)
+            self.assertEqual({k: std[k] for k in same}, {k: bal[k] for k in same})
+            self.assertEqual({k: v for k, v in std["files"].items() if k != "unet"},
+                             {k: v for k, v in bal["files"].items() if k != "unet"})
+            self.assertNotEqual(std["files"]["unet"], bal["files"]["unet"])
+            a, b = build("turbofusion", gpu)[0], build("balanced", gpu)[0]
+            unet = lambda wf: next(n for n in wf.values() if n["class_type"] == "UNETLoader")
+            unet(a)["inputs"]["unet_name"] = unet(b)["inputs"]["unet_name"]
+            self.assertEqual(a, b)  # same graph once the model file is set aside
+        self.assertNotIn("LoraLoaderModelOnly", classes(build("turbofusion", L4)[0]))
+        self.assertIn("BlockSparseAttention", classes(build("turbofusion", L4)[0]))
+        self.assertNotIn("BlockSparseAttention", classes(build("turbofusion", G4)[0]))
 
     def test_balanced_on_small_and_big_cards(self):
         small, _ = build("balanced", L4)
@@ -128,6 +139,23 @@ class VideoGraphTest(unittest.TestCase):
             build("speed", G4, "Ref2VA", images=0)
         with self.assertRaises(ValueError):
             build("speed", G4, "T2VA", images=0)
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_native_modes_use_simple_like_fxwl(self):
+        for pid in ("quality", "balanced", "turbofusion", "speed"):
+            self.assertEqual(profiles.PROFILES[pid]["schedule"], "simple", pid)
+
+    def test_beta57_option_still_builds(self):
+        wf = json.loads((ROOT / "WF.json").read_text(encoding="utf-8"))
+        original = profiles.PROFILES["balanced"]["schedule"]
+        try:
+            profiles.PROFILES["balanced"]["schedule"] = "beta57"
+            profiles.apply(wf, "balanced", L4)
+        finally:
+            profiles.PROFILES["balanced"]["schedule"] = original
+        sched = next(n for n in wf.values() if n["class_type"] == "BetaSamplingScheduler")["inputs"]
+        self.assertEqual((sched["steps"], sched["alpha"], sched["beta"]), (8, 0.5, 0.7))
 
 
 class DigitalHumanTest(unittest.TestCase):
@@ -168,13 +196,24 @@ class AvailabilityTest(unittest.TestCase):
         self.assertIn("未安装", modes["balanced"]["reason"])
         self.assertIn("未安装", modes["classic"]["reason"])
         self.assertEqual(profiles.default_mode(list(modes.values())), "turbofusion")
-        only_classic = self.modes(L4, has_file=lambda f: "TurboFusion" not in f[1])
-        self.assertEqual(profiles.default_mode(list(only_classic.values())), "classic")
+        no_standard = self.modes(L4, has_file=lambda f: "TurboFusion" not in f[1])
+        self.assertEqual(profiles.default_mode(list(no_standard.values())), "balanced")  # best available
+        nothing = self.modes(L4, has_file=lambda f: False)
+        self.assertEqual(profiles.default_mode(list(nothing.values())), "turbofusion")
         self.assertTrue(self.modes(G4)["speed"]["ref_only"])
         self.assertFalse(self.modes(G4)["quality"]["loras"])
 
     def test_unknown_card_is_small(self):
         self.assertEqual({k for k, m in self.modes({}).items() if m["available"]}, {"turbofusion", "classic", "balanced"})
+
+
+class NamingTest(unittest.TestCase):
+    def test_names_carry_the_combination_and_quality_order(self):
+        self.assertEqual(profiles.ORDER, ("quality", "balanced", "turbofusion", "classic", "speed"))
+        labels = [profiles.PROFILES[p]["label"] for p in profiles.ORDER]
+        self.assertEqual(labels, ["极致画质（dmad_pdmd BF16）", "高质量（dmad_pdmd INT8）", "标准（TurboFusion INT8）",
+                                  "基础（PRISM INT8＋SelfLift）", "高速（FastH3 Omni）"])
+        self.assertEqual(profiles.DEFAULT, "turbofusion")
 
 
 class DownloadListTest(unittest.TestCase):

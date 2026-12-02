@@ -693,6 +693,7 @@ async function loadConfig() {
   syncSegs();
   checkRewriter();
   syncProfile();
+  $("#storageStatus").hidden = state.config.storage?.drive !== false;  // only warn when works are not on Drive
 }
 
 // 生产模式: what the server says is installed and fits this card; FastH3 needs a reference (no 纯文字 / 首尾帧)
@@ -704,7 +705,7 @@ function syncProfile() {
   const blocked = p => !p.available ? p.reason : p.ref_only && ["frames", "text"].includes(state.mode) ? "只能用于参考生成" : "";
   $("#profileSel").innerHTML = modes.map(p => {
     const why = blocked(p);
-    return `<option value="${p.id}"${why ? " disabled" : ""}>${esc(p.label)}${why ? `（${esc(why)}）` : ""}</option>`;
+    return `<option value="${p.id}"${why ? " disabled" : ""}>${esc(p.label)}${why ? ` · ${esc(why)}` : ""}</option>`;
   }).join("");
   const usable = id => { const p = profileById(id); return p && !blocked(p); };
   if (!usable(state.profile))

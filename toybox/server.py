@@ -46,6 +46,7 @@ DATA = Path(os.environ.get("H3TOYBOX_DATA") or ROOT)
 LIBRARY = DATA / "library"
 OUTPUTS = DATA / "outputs"  # Toybox's own files: joined extensions, API pictures
 COMFY_OUTPUT = DATA / "output"  # where the notebook tells ComfyUI to save (--output-directory)
+ON_DRIVE = str(DATA.resolve()).startswith("/content/drive/")  # the page warns when works would vanish with the runtime
 CONFIG_PATH = DATA / "config.json"
 JOBS_PATH = DATA / "jobs.json"
 FOLDERS_PATH = LIBRARY / "folders.json"
@@ -2400,7 +2401,7 @@ def config_payload(cfg):
     modes = profile_list(cfg)
     return {"config": public_config(cfg), "skills": load_skills(cfg), "aspects": list(ASPECTS),
             "image_sizes": list(IMAGE_SIZES), "lora_nodes": loras,
-            "profiles": modes, "default_profile": profiles.default_mode(modes),
+            "profiles": modes, "default_profile": profiles.default_mode(modes), "storage": {"drive": ON_DRIVE},
             "rewrite_seconds": load_stats()["rewrite"]}
 
 

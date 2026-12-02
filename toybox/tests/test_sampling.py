@@ -52,7 +52,7 @@ class GraphTest(unittest.TestCase):
         req = {"seconds": 10, "seed": seed, "intensity": "off", **extra}
         return scope["build_generate"](cfg, "a cat walks in", chosen, task, req, (1280, 704), src_job)
 
-    def test_full_resolution_8_steps_on_beta57(self):
+    def test_full_resolution_8_steps_euler_simple(self):
         wf, seed = self.build()
         sampler = wf[scope["N_SAMPLER"]]
         self.assertEqual(sampler["class_type"], "SamplerCustom")
@@ -60,8 +60,8 @@ class GraphTest(unittest.TestCase):
         self.assertEqual((inputs["noise_seed"], seed, inputs["add_noise"], inputs["cfg"]), (1234, 1234, True, 1))
         self.assertEqual(inputs["sigmas"], [scope["N_SCHED"], 0])
         sched = wf[scope["N_SCHED"]]
-        self.assertEqual(sched["class_type"], "BetaSamplingScheduler")
-        self.assertEqual((sched["inputs"]["steps"], sched["inputs"]["alpha"], sched["inputs"]["beta"]), (8, 0.5, 0.7))
+        self.assertEqual((sched["class_type"], sched["inputs"]["scheduler"], sched["inputs"]["steps"]),
+                         ("BasicScheduler", "simple", 8))
         self.assertEqual(wf[inputs["sampler"][0]]["inputs"]["sampler_name"], "euler")
         self.assertEqual(sched["inputs"]["model"], inputs["model"])  # sigmas come from the shifted model
         self.assertEqual((wf["333"]["inputs"]["shift_video"], wf["333"]["inputs"]["shift_audio"]), (12, 3.0000000000000004))
@@ -74,12 +74,13 @@ class GraphTest(unittest.TestCase):
         # an old page that still sends "fast" builds the same graph
         self.assertEqual(self.build()[0], self.build(fast=True)[0])
 
-    def test_no_stacked_pika_flex_or_turbo(self):
-        wf, _ = self.build()
-        names = [n["inputs"].get("lora_name", "") for n in wf.values()]
-        self.assertFalse(any("pika" in name or "turbo" in name for name in names), names)
-        self.assertEqual(wf["400"]["inputs"]["model"], ["192", 0])  # MysticXXX sits right on the UNet
-        self.assertEqual(scope["DEFAULT_CONFIG"]["loras"]["drama"], ["400"])
+    def test_standard_mode_hangs_no_loras(self):
+        # 标准 (the default) runs TurboFusion bare, like 高质量: its fused LightX2V already holds pika flex and turbo v4
+        for intensity in ("off", "high"):
+            wf, _ = self.build(intensity=intensity)
+            self.assertNotIn("LoraLoaderModelOnly", [n["class_type"] for n in wf.values()])
+            self.assertEqual(wf["331"]["inputs"]["model"], ["192", 0])  # small card: UNet → attention → sparse → shift
+        self.assertEqual(scope["DEFAULT_CONFIG"]["loras"]["drama"], ["400"])  # still used by 原版
         self.assertNotIn("steps", scope["DEFAULT_CONFIG"])
 
     def test_extension_rewires_positive(self):

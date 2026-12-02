@@ -24,7 +24,7 @@ TOYBOX = [
 ## 开始
 1. **选 GPU**：代码执行程序 → 更改运行时类型 → **L4**（A100 也行但很耗计算单元；T4 跑不动）
 2. **HF 令牌（建议）**：左侧栏「🔑 密钥」添加 `HF_TOKEN`（**只读**令牌），并打开「笔记本访问权限」，下载不容易被限速
-3. **在 ① 勾选要安装的生产模式，然后跑 ①**：检查 GPU → 挂云端硬盘 → 安装 → 下载勾选的模型（只有第一次需要）→ 启动 → 出现网页链接
+3. **在 ① 勾选要安装的生产模式（默认只勾标准），然后跑 ①**：检查 GPU → 挂云端硬盘 → 安装 → 下载勾选的模型（只有第一次需要）→ 启动 → 出现网页链接
 4. **在网页 ⚙ 设置填 API 密钥**：改写、生图、短片 Agent 用 Gemini 或 OpenAI 兼容接口；Gemini 可以填中转站地址，生图和规划没填密钥时沿用改写的
 
 | 单元格 | 什么时候跑 |
@@ -48,14 +48,15 @@ TOYBOX = [
 | 📁 素材库 | 图片、视频、声音拖进文件夹整理 |
 
 ## 生产模式（在 ① 勾选安装，网页上每条任务再选）
-| 模式 | 模型组合 | 显卡 | 单独安装约 |
+| 模式（按推测的画质从高到低） | 说明 | 显卡 | 单独安装约 |
 |---|---|---|---|
-| TurboFusion（默认） | TriPRISM TurboFusion INT8，挂 MysticXXX 与动作 LoRA；全分辨率 8 步 Euler＋beta57 | L4 起 | 41 GB |
-| 原版 | dseditor 原版：PRISM INT8＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
-| 高质量 | TriPRISM dmad_pdmd INT8，不挂 LoRA；全分辨率 8 步 Euler＋beta57 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
-| 极致画质 | TriPRISM dmad_pdmd BF16＋BF16 文本编码器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
-| 高速 | FastH3 Omni（G4 用 NVFP4，其他卡用 INT8），**只能用于参考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
+| 极致画质（dmad_pdmd BF16） | BF16 主模型＋BF16 文本编码器＋FP16 VAE，不挂 LoRA | 75 GiB 以上（A100 80GB、G4） | 98 GB |
+| 高质量（dmad_pdmd INT8） | TriPRISM dmad_pdmd，不挂 LoRA；全分辨率 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
+| 标准（TurboFusion INT8，默认） | TriPRISM TurboFusion，不挂 LoRA；除了主模型，设置和高质量完全一样 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
+| 基础（PRISM INT8＋SelfLift） | dseditor 原版的组合：PRISM＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
+| 高速（FastH3 Omni） | G4 用 NVFP4，其他卡用 INT8，**只能用于参考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
+- 画质排序是根据模型精度和采样设置的推测，还没有实测对比；L4 上最值得比的是高质量和标准。
 - 几种模式共用的文本编码器、VAE 只下载一次；显卡不够的模式勾了也会自动跳过。
 - 视频位移 12、音频位移 3；其他 LoRA 与语义桥镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
 
@@ -65,12 +66,18 @@ TOYBOX = [
 SAVE_TO_DRIVE = True  #@param {type:"boolean"}
 #@markdown **API 密钥也存到云端硬盘**（下次不用重贴；但云端硬盘里会有一份密钥文件）
 SAVE_API_KEYS = False  #@param {type:"boolean"}
-#@markdown **要安装的生产模式**（只下载勾选的；网页上每条任务再选用哪一个；显卡不够的模式会自动跳过）
-模式_TurboFusion = True  #@param {type:"boolean"}
-模式_原版 = False  #@param {type:"boolean"}
-模式_高质量 = False  #@param {type:"boolean"}
-模式_极致画质 = False  #@param {type:"boolean"}
-模式_高速 = False  #@param {type:"boolean"}
+#@markdown ---
+#@markdown **要安装的生产模式**：只下载勾选的，网页上每条任务再选用哪一个；按推测的画质从高到低排；显卡不够的会自动跳过
+#@markdown 极致画质（dmad_pdmd BF16）：BF16 主模型＋BF16 文本编码器＋FP16 VAE，要 75 GiB 以上的卡（A100 80GB、G4），约 98 GB
+极致画质 = False  #@param {type:"boolean"}
+#@markdown 高质量（dmad_pdmd INT8）：不挂 LoRA，L4 起，约 40 GB（和标准一起装只多 21 GB）
+高质量 = False  #@param {type:"boolean"}
+#@markdown 标准（TurboFusion INT8）：默认，不挂 LoRA，除了主模型设置和高质量一样，L4 起，约 40 GB
+标准 = True  #@param {type:"boolean"}
+#@markdown 基础（PRISM INT8＋SelfLift）：dseditor 原版的组合，L4 起，约 44 GB（和标准一起装只多 24 GB）
+基础 = False  #@param {type:"boolean"}
+#@markdown 高速（FastH3 Omni）：只能用于参考生成，要 38 GiB 以上的卡，约 35～44 GB
+高速 = False  #@param {type:"boolean"}
 import importlib, json, os, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 
@@ -133,19 +140,33 @@ GPU = {'name': gpu, 'cap': cap, 'vram_gib': round(float(vram.split()[0]) / 1024,
 # ---- 2/5 云端硬盘（授权窗口在长时间下载之前跳出）与 HF 令牌
 DATA = Path('/content/h3toybox_data')
 if SAVE_TO_DRIVE:
+    # 勾了就一定要挂上：挂不上时停下，不再悄悄改存暂存空间（那样网页会是空的，作品也会跟着运行时消失）
     try:
         from google.colab import drive
         drive.mount('/content/drive')
-        DATA = Path('/content/drive/MyDrive/H3Toybox')
     except Exception as e:
-        print('⚠️ 没有挂上云端硬盘（', e, '）：这次的作品只存在暂存空间，关掉运行时就会消失')
+        raise RuntimeError(f'云端硬盘没挂上（{e}）。重跑 ①，在弹出的窗口里选你存作品的 Google 账号并允许访问；'
+                           '不想存云端硬盘就取消勾选 SAVE_TO_DRIVE。') from None
+    DATA = Path('/content/drive/MyDrive/H3Toybox')
 DATA.mkdir(parents=True, exist_ok=True)
+
+
+def count_items(path):
+    try:
+        return len(json.loads(path.read_text(encoding='utf-8')))
+    except Exception:
+        return 0
+
+
 try:
     from google.colab import userdata
     os.environ['HF_TOKEN'] = userdata.get('HF_TOKEN'); hf = '已读到 HF_TOKEN'
 except Exception:
     hf = '没有 HF_TOKEN，匿名下载（人多时可能被限速）'
-step(f'2/5 作品存放：{DATA}｜{hf}')
+found = f'已有 {count_items(DATA / "library" / "library.json")} 个素材、{count_items(DATA / "jobs.json")} 条生成记录'
+step(f'2/5 作品存放：{"云端硬盘「我的云端硬盘/H3Toybox」" if SAVE_TO_DRIVE else "暂存空间（关掉运行时就会消失）"}｜{found}｜{hf}')
+if SAVE_TO_DRIVE and found.startswith('已有 0 个素材、0 条'):
+    print('    云端硬盘里还没有作品。以前存过的话，确认刚才授权的是同一个 Google 账号（看「我的云端硬盘」里有没有 H3Toybox 文件夹）')
 
 # ---- 3/5 安装／更新：ComfyUI、节点组、导演 Skill、H3 Toybox
 step('3/5 安装／更新程序…')
@@ -154,7 +175,7 @@ NODES = {
     'minimax-h3-audio-t8': 'https://github.com/T8mars/comfyui-minimax-h3-audio-T8',           # 语义桥 Semantic Bridge
     'ComfyUI-H3-Motion-Context': 'https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context',  # 延伸视频（气锁）
 }
-if 模式_原版:  # 只有原版用 SelfLift（低清→潜空间放大→高清）
+if 基础:  # 只有基础用 SelfLift（低清→潜空间放大→高清）
     NODES['comfyui-SelfLift'] = 'https://github.com/facok/comfyui-SelfLift'
 
 for name, url in NODES.items():
@@ -179,7 +200,7 @@ from huggingface_hub import HfApi, hf_hub_download
 sys.path.insert(0, str(APP))
 import profiles
 importlib.reload(profiles)
-WANT = {'turbofusion': 模式_TurboFusion, 'classic': 模式_原版, 'balanced': 模式_高质量, 'quality': 模式_极致画质, 'speed': 模式_高速}
+WANT = {'quality': 极致画质, 'balanced': 高质量, 'turbofusion': 标准, 'classic': 基础, 'speed': 高速}
 MODES = []
 for pid, on in WANT.items():
     why = on and profiles.hardware_problem(pid, GPU)

@@ -145,17 +145,17 @@
   },
   "261": {
     "inputs": {
+      "scheduler": "simple",
+      "steps": 8,
+      "denoise": 1,
       "model": [
         "329",
         0
-      ],
-      "steps": 8,
-      "alpha": 0.5,
-      "beta": 0.7
+      ]
     },
-    "class_type": "BetaSamplingScheduler",
+    "class_type": "BasicScheduler",
     "_meta": {
-      "title": "BetaSamplingScheduler (beta57)",
+      "title": "BasicScheduler",
       "cnr_id": "comfy-core",
       "ver": "0.40.0"
     }
