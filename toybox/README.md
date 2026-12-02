@@ -35,7 +35,7 @@
 
 素材盤放一張人物照（只用第一張圖片），寫台詞和語氣，選秒數（5～15）、清晰度與 seed。
 
-- 工作流是 `DH.json`：TriPRISM TurboFusion、單一 KSampler（Euler 8 步、cfg 1）、SigmaShift 影像 12／聲音 3、BlockSparseAttention，**不掛 LoRA**；照片先縮到固定像素量（480P 約 0.4、720P 約 0.9、1080P 約 2.0 百萬像素），所以照片比例就是影片比例。
+- 工作流是 `DH.json`：主模型照選的生產模式、單一 KSampler（Euler 8 步、cfg 1）、SigmaShift 影像 12／聲音 3、BlockSparseAttention，**不掛 LoRA**；照片先縮到固定像素量（480P 約 0.4、720P 約 0.9、1080P 約 2.0 百萬像素），所以照片比例就是影片比例。
 - 採樣器與存檔節點用 Toybox 的 id（`397`、`sv`），進度、完成、加入素材庫都和其他影片一樣；耗時一樣寫進 `stats.json`。
 - 提示詞沒寫 `@图片1` 時會自動補在最前面；開啟改寫時照 🧸 參考生成的方式改寫（這張照片＋你的描述），秒數同樣限制在 5～15。
 
@@ -112,16 +112,16 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 
 ## 🎛 生產模式
 
-模式定義都在 `profiles.py` 的 `PROFILES`：主模型、文字編碼器、影片 VAE、LoRA、稀疏注意力、語意橋、排程、步數、顯存門檻。`ORDER` 按推測的畫質從高到低排：極致畫質（dmad_pdmd BF16）、高質量（dmad_pdmd INT8）、標準（TurboFusion INT8）、基礎（PRISM INT8＋SelfLift）、高速（FastH3 Omni）；預設仍是標準（`DEFAULT`），沒裝時才選排最前面的可用模式。
+模式定義都在 `profiles.py` 的 `PROFILES`：主模型、文字編碼器、影片 VAE、LoRA、稀疏注意力、語意橋、排程、步數、顯存門檻。`ORDER` 按推測的畫質從高到低排：極致畫質（dmad_pdmd BF16）、高質量（dmad_pdmd INT8）、官方底模（Hybrid DMAD-PDMD INT8）、基礎（PRISM INT8＋SelfLift）、高速（FastH3 Omni）；預設是高質量（`DEFAULT`），沒裝時才選排最前面的可用模式。停用的模式記在 `LEGACY`（`turbofusion` → `balanced`）：`PROFILES[...]`、`spec()` 與送件時的 `resolve()` 都會把舊 id 換成接替的模式，所以舊任務重新排隊、短片 Agent 續跑、還有舊筆記本副本的 ① 都照常運作。
 
 - **可用性**：`profile_list()` 用 ① 寫進 `config.json` 的 `gpu`（名稱、compute capability、顯存、記憶體）判斷跑不跑得動，再看 `ComfyUI/models` 裡檔案在不在、需要的節點（基礎的 `SelfLiftH3Sampler`）有沒有裝。網頁拿到每個模式的 `available` 與 `reason`。
 - **改圖**：`build_generate()` 照模式選範本（基礎用 `WF_classic.json`，其他用 `WF.json`），把請求的節點（參考素材、延伸的氣鎖、動作 LoRA）接好後，最後呼叫 `profiles.apply()`。它依**節點類型**改：換 UNETLoader、CLIPLoader、影片 VAELoader 的檔名；不掛 LoRA 的模式旁路文戲組，只留下動作組（`keep_loras`，動作強度「關」時動作組早已被旁路，所以等於不掛）；關稀疏注意力時旁路 BlockSparseAttention 與 ModelAttentionBackend；不用語意橋時旁路 Apply、刪掉 Config；beta57 換成 BetaSamplingScheduler（alpha 0.5、beta 0.7），simple 換成 BasicScheduler；基礎的 SelfLift 設成 8 步、低清 4 步。種子由 `profiles.set_seed()` 寫進 SamplerCustom、SelfLift 或 KSampler。
-- **顯存**：低於 32 GiB（L4 是 22.5）時一律用 INT8 影片 VAE 並保留稀疏注意力，所以高質量在 L4 上也能跑；32 GiB 以上的卡才照 fxwl 用 FP16 VAE、關稀疏注意力。標準（TurboFusion）除了主模型，設定和高質量完全一樣（不掛 LoRA、不用語意橋），方便一對一比較；只有基礎掛文戲 LoRA；動作強度對所有模式都有效（低／中／高掛上動作組，強度乘 0.6／1.0／1.3），這些 LoRA 每種模式安裝時都會下載，沒下載就拒絕送件並提示重跑 ①。
+- **顯存**：低於 32 GiB（L4 是 22.5）時一律用 INT8 影片 VAE 並保留稀疏注意力，所以高質量在 L4 上也能跑；32 GiB 以上的卡才照 fxwl 用 FP16 VAE、關稀疏注意力。官方底模除了主模型，設定和高質量完全一樣（不掛 LoRA、不用語意橋），方便一對一比較；只有基礎掛文戲 LoRA；動作強度對所有模式都有效（低／中／高掛上動作組，強度乘 0.6／1.0／1.3），這些 LoRA 每種模式安裝時都會下載，沒下載就拒絕送件並提示重跑 ①。
 - **注意力（網頁上每個任務可選）**：自動＝照上面的規則；「稀疏（快）」在大卡上也保留 BlockSparseAttention，實測 G4 上 1080P 15 秒全解析度模式約 30 分鐘、基礎（稀疏）約 5 分鐘，差距主要來自注意力；「完整（細）」在小卡上不能選（顯存不夠，固定稀疏）。任務記下 `attention`，換過注意力的任務每步時間另外記成 `step_<模式>+sparse`／`+dense`，不和預設混在一起。
 - **只能參考生成**：高速（FastH3 Omni）是 Ref2VA 模型，純文字、首尾幀或沒有參考素材時，伺服器直接擋下並說明；網頁也把它在這些模式下變灰。短片 Agent 沒有參考圖時不能用它。
 - **🗣 數字人**：`DH.json` 同樣經過 `profiles.apply(kind="dh")`，換模型、按模式關稀疏注意力；基礎用 res_multistep 6 步（原數字人筆記本的設定），其他模式 Euler 8 步。
 - **紀錄**：任務記下 `profile`，任務卡顯示模式名稱，「加載參數」會選回它；短片 Agent 的 run 記下模式，每一段都沿用。每種模式各自學每步秒數（`stats.json` 的 `step_<模式>`）。
-- 採樣：標準、高質量、極致畫質、高速都照 fxwl 與 FastH3 驗證用的 Euler＋simple、8 步。`apply()` 也支援 `schedule: "beta57"`（BetaSamplingScheduler，alpha 0.5、beta 0.7，等於 RES4LYF 的 beta57）：位移 12、8 步時 simple 的最後一步從 sigma 0.63 直接降到 0，beta57 從 0.24，低噪聲段步數較多；同作者的 PRISM_DMAD_PDMD 建議它，想比較時改 `PROFILES` 就好。
+- 採樣：高質量、官方底模、極致畫質、高速都照 fxwl 與 FastH3 驗證用的 Euler＋simple、8 步。`apply()` 也支援 `schedule: "beta57"`（BetaSamplingScheduler，alpha 0.5、beta 0.7，等於 RES4LYF 的 beta57）：位移 12、8 步時 simple 的最後一步從 sigma 0.63 直接降到 0，beta57 從 0.24，低噪聲段步數較多；同作者的 PRISM_DMAD_PDMD 建議它，想比較時改 `PROFILES` 就好。
 
 ## 📁 素材庫資料夾
 

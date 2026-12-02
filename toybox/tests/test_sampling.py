@@ -82,8 +82,8 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(self.build()[0], self.build(fast=True)[0])
 
     def test_standard_mode_hangs_only_action_loras(self):
-        # 标准 (the default) runs TurboFusion without the 文戏 LoRA, like 高质量: its fused LightX2V already holds
-        # pika flex and turbo v4. 动作强度 关 leaves it bare; 低/中/高 hang the 动作 group only.
+        # 高质量 (the default) runs without the 文戏 LoRA: its DMAD+PDMD distillation is baked in, so it needs
+        # neither turbo nor pika flex. 动作强度 关 leaves it bare; 低/中/高 hang the 动作 group only.
         wf, _ = self.build(intensity="off")
         self.assertNotIn("LoraLoaderModelOnly", [n["class_type"] for n in wf.values()])
         self.assertEqual(wf["331"]["inputs"]["model"], ["192", 0])  # small card: UNet → attention → sparse → shift
@@ -141,14 +141,14 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(scope["low_steps"](dict(job, mode="dh")), 0)
 
     def test_overridden_attention_is_timed_apart(self):
-        stats = dict(scope["DEFAULT_STATS"], step_turbofusion=40.0, **{"step_turbofusion+sparse": 6.0})
+        stats = dict(scope["DEFAULT_STATS"], step_hybrid=40.0, **{"step_hybrid+sparse": 6.0})
         eta = lambda job: scope["estimate"](job, None, stats)[2]
-        base = dict(self.JOB, profile="turbofusion")
-        self.assertAlmostEqual(eta(base) - eta(dict(base, timing="turbofusion+sparse")), 8 * (40.0 - 6.0), places=3)
+        base = dict(self.JOB, profile="hybrid")
+        self.assertAlmostEqual(eta(base) - eta(dict(base, timing="hybrid+sparse")), 8 * (40.0 - 6.0), places=3)
         now = time.time()
         st = {"started": now - 100, "finished": now - 30, "steps": [(now - 90 + 5 * i, i + 1) for i in range(8)]}
-        scope["learn"](dict(base, timing="turbofusion+sparse"), st, "G4")
-        self.assertEqual(saved_stats["gpus"]["G4"], {"pre": 10.0, "post": 25.0, "step_turbofusion+sparse": 5.0})
+        scope["learn"](dict(base, timing="hybrid+sparse"), st, "G4")
+        self.assertEqual(saved_stats["gpus"]["G4"], {"pre": 10.0, "post": 25.0, "step_hybrid+sparse": 5.0})
 
     def test_learn_splits_selflift_steps(self):
         now = time.time()

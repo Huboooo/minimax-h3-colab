@@ -24,7 +24,7 @@ TOYBOX = [
 ## 开始
 1. **选 GPU**：代码执行程序 → 更改运行时类型 → **L4**（A100 也行但很耗计算单元；T4 跑不动）
 2. **HF 令牌（建议）**：左侧栏「🔑 密钥」添加 `HF_TOKEN`（**只读**令牌），并打开「笔记本访问权限」，下载不容易被限速
-3. **在 ① 勾选要安装的生产模式（默认只勾标准），然后跑 ①**：检查 GPU → 挂云端硬盘 → 安装 → 下载勾选的模型（只有第一次需要）→ 启动 → 出现网页链接
+3. **在 ① 勾选要安装的生产模式（默认只勾高质量），然后跑 ①**：检查 GPU → 挂云端硬盘 → 安装 → 下载勾选的模型（只有第一次需要）→ 启动 → 出现网页链接
 4. **在网页 ⚙ 设置填 API 密钥**：改写、生图、短片 Agent 用 Gemini 或 OpenAI 兼容接口；Gemini 可以填中转站地址，生图和规划没填密钥时沿用改写的
 
 | 单元格 | 什么时候跑 |
@@ -52,12 +52,12 @@ TOYBOX = [
 | 模式（按推测的画质从高到低） | 说明 | 显卡 | 单独安装约 |
 |---|---|---|---|
 | 极致画质（dmad_pdmd BF16） | BF16 主模型＋BF16 文本编码器＋FP16 VAE，默认不挂 LoRA | 75 GiB 以上（A100 80GB、G4） | 98 GB |
-| 高质量（dmad_pdmd INT8） | TriPRISM dmad_pdmd，默认不挂 LoRA；全分辨率 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
-| 标准（TurboFusion INT8，默认） | TriPRISM TurboFusion，默认不挂 LoRA；除了主模型，设置和高质量完全一样 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
+| 高质量（dmad_pdmd INT8，默认） | TriPRISM dmad_pdmd，默认不挂 LoRA；全分辨率 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
+| 官方底模（Hybrid DMAD-PDMD INT8） | 官方 MiniMax H3 首尾帧版＋参考版分层混合（不掺社区模型），同样内置 DMAD＋PDMD；除了主模型，设置和高质量完全一样 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 39 GB（大卡 44 GB） |
 | 基础（PRISM INT8＋SelfLift） | dseditor 原版的组合：PRISM＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
 | 高速（FastH3 Omni） | G4 用 NVFP4，其他卡用 INT8，**只能用于参考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
-- 画质排序是根据模型精度和采样设置的推测，还没有实测对比；L4 上最值得比的是高质量和标准。
+- 画质排序是根据模型精度和采样设置的推测，还没有实测对比；最值得比的是高质量和官方底模（产品、物件还原度可能不同）。原本的「标准（TurboFusion）」已停用，旧任务会自动改用高质量。
 - 几种模式共用的文本编码器、VAE 只下载一次；每种模式都顺带下载 4 个 Toybox LoRA，动作强度不是「关」时挂上动作组；显卡不够的模式勾了也会自动跳过。
 - 视频位移 12、音频位移 3；其他 LoRA 与语义桥镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
 
@@ -71,11 +71,11 @@ SAVE_API_KEYS = False  #@param {type:"boolean"}
 #@markdown #### 要安装的生产模式（只下载勾选的，网页上每条任务再选；按推测的画质从高到低排；显卡不够的会自动跳过）
 #@markdown 极致画质（dmad_pdmd BF16）：BF16 主模型＋BF16 文本编码器＋FP16 VAE，要 75 GiB 以上的卡（A100 80GB、G4），约 98 GB
 极致画质 = False  #@param {type:"boolean"}
-#@markdown 高质量（dmad_pdmd INT8）：默认不挂 LoRA，L4 起，约 40 GB（和标准一起装只多 21 GB）
-高质量 = False  #@param {type:"boolean"}
-#@markdown 标准（TurboFusion INT8）：默认，默认不挂 LoRA，除了主模型设置和高质量一样，L4 起，约 40 GB
-标准 = True  #@param {type:"boolean"}
-#@markdown 基础（PRISM INT8＋SelfLift）：dseditor 原版的组合，L4 起，约 44 GB（和标准一起装只多 24 GB）
+#@markdown 高质量（dmad_pdmd INT8）：默认，默认不挂 LoRA，L4 起，约 40 GB
+高质量 = True  #@param {type:"boolean"}
+#@markdown 官方底模（Hybrid DMAD-PDMD INT8）：官方权重分层混合，除了主模型设置和高质量一样，L4 起，约 39 GB（和高质量一起装只多 19 GB）
+官方底模 = False  #@param {type:"boolean"}
+#@markdown 基础（PRISM INT8＋SelfLift）：dseditor 原版的组合，L4 起，约 44 GB（和高质量一起装只多 24 GB）
 基础 = False  #@param {type:"boolean"}
 #@markdown 高速（FastH3 Omni）：只能用于参考生成，要 38 GiB 以上的卡，约 35～44 GB
 高速 = False  #@param {type:"boolean"}
@@ -201,7 +201,7 @@ from huggingface_hub import HfApi, hf_hub_download
 sys.path.insert(0, str(APP))
 import profiles
 importlib.reload(profiles)
-WANT = {'quality': 极致画质, 'balanced': 高质量, 'turbofusion': 标准, 'classic': 基础, 'speed': 高速}
+WANT = {'quality': 极致画质, 'balanced': 高质量, 'hybrid': 官方底模, 'classic': 基础, 'speed': 高速}
 MODES = []
 for pid, on in WANT.items():
     why = on and profiles.hardware_problem(pid, GPU)

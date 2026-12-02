@@ -12,7 +12,7 @@ from pathlib import PurePosixPath
 OFFICIAL = "Comfy-Org/MiniMax-H3"
 ASSETS = "dseditor/minimax-h3-studio-assets"
 TRIPRISM = "OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism"
-TURBOFUSION = "OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion"
+HYBRID = "OliviaRossi/Minimax-H3-Hybrid-DMAD-PDMD"
 PRISM = "OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM"
 
 # (repo, path in the repo, folder under ComfyUI/models)
@@ -34,15 +34,28 @@ CLASSIC_EXTRA = [  # the original project's stack on top of TOYBOX_LORAS
 # big-card setups drop for quality; otherwise the 21 GB models don't leave room for 720P/1080P sampling.
 SMALL_GPU_GIB = 32
 
-# Listed by expected picture quality, best first (an estimate, not a benchmark); the default stays turbofusion
+# Listed by expected picture quality, best first (an estimate, not a benchmark); the default is balanced.
 # Native modes sample Euler + simple, as fxwl/quality-colab and FastH3's validation do; apply() also knows
 # "beta57" (core BetaSamplingScheduler at alpha 0.5, beta 0.7) should a mode want it back.
-ORDER = ("quality", "balanced", "turbofusion", "classic", "speed")
-PROFILES = {
-    "turbofusion": {
+ORDER = ("quality", "balanced", "hybrid", "classic", "speed")
+
+
+class _Modes(dict):
+    """PROFILES, where a retired mode id still finds the mode that replaced it (LEGACY): jobs, short-film runs
+    and notebook copies made before the change keep working."""
+
+    def __missing__(self, key):
+        if key in LEGACY:
+            return self[LEGACY[key]]
+        raise KeyError(key)
+
+
+PROFILES = _Modes({
+    "hybrid": {
         # the same setup as balanced, only the main model differs, so the two compare one-to-one
-        "label": "标准（TurboFusion INT8）", "desc": "TriPRISM TurboFusion INT8（LightX2V 加速已融合），默认不挂 LoRA（动作强度可挂动作组），Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
-        "unet": (TURBOFUSION, "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors"),
+        "label": "官方底模（Hybrid DMAD-PDMD INT8）",
+        "desc": "官方 MiniMax H3 首尾帧版＋参考版分层混合（不掺社区模型），内置 DMAD＋PDMD 加速，默认不挂 LoRA（动作强度可挂动作组），Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
+        "unet": (HYBRID, "Minimax-H3-Hybrid-DMAD-PDMD_int8.safetensors"),
         "te": "nvfp4", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
         "schedule": "simple", "steps": 8, "dh": ("euler", 8)},
     "classic": {
@@ -68,8 +81,16 @@ PROFILES = {
         "unet_blackwell": ("FastVideo/FastH3-Omni-NVFP4-QAD-Comfy", "fasth3_omniref_qad_nvfp4_comfy.safetensors"),
         "te": "nvfp4", "vae": "fp16", "loras": "none", "action_loras": False, "sparse": False, "bridge": False,
         "schedule": "simple", "steps": 8, "dh": ("euler", 8), "min_vram": 38, "min_ram": 48, "ref_only": True},
-}
-DEFAULT = "turbofusion"
+})
+DEFAULT = "balanced"
+# Retired modes and what now runs in their place. 标准 (TriPRISM TurboFusion, LightX2V fused) was dropped
+# for 高质量: same merge and speed, and its DMAD+PDMD distillation looked better in side-by-side tests.
+LEGACY = {"turbofusion": "balanced"}
+
+
+def resolve(pid):
+    """The mode id to run for a requested one (a retired id maps to its replacement)."""
+    return LEGACY.get(pid, pid)
 
 
 def name(file):
@@ -92,6 +113,7 @@ def spec(pid, gpu=None, sparse=None):
     """A mode resolved for this card: the files it loads and the graph switches it needs. sparse (True/False)
     overrides the mode's block-sparse attention, except that a small card always keeps it on: dense attention
     at 720P/1080P does not fit there. p["sparse_default"] is what the mode would use on this card by itself."""
+    pid = resolve(pid)
     if pid not in PROFILES:
         raise ValueError(f"未知的生产模式：{pid}")
     p = dict(PROFILES[pid], id=pid)
@@ -173,12 +195,12 @@ def timing_key(pid, gpu=None, sparse=None):
     so a job that overrides the mode's default attention is timed apart (the default keeps the bare mode id)."""
     p = spec(pid, gpu, sparse)
     if p["sparse"] == p["sparse_default"]:
-        return pid
-    return f"{pid}+{'sparse' if p['sparse'] else 'dense'}"
+        return p["id"]
+    return f"{p['id']}+{'sparse' if p['sparse'] else 'dense'}"
 
 
 def default_mode(modes):
-    """标准 when it is installed, else the best available mode."""
+    """高质量 when it is installed, else the best available mode."""
     usable = [m["id"] for m in modes if m["available"]]
     return DEFAULT if DEFAULT in usable or not usable else usable[0]
 

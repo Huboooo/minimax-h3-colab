@@ -88,8 +88,8 @@ DEFAULT_CONFIG = {
     # LoRA node ids in WF.json. "drama" LoRAs always apply; "action" LoRAs apply only
     # when motion intensity is on, with strength = template strength * multiplier.
     "loras": {
-        # No turbo_v4 and no pika flex: TurboFusion's baked LightX2V fusion already holds both at 0.4, and
-        # LightX2V says not to stack its component LoRAs on top
+        # 文戏 (drama) hangs in 基础 only; the bare modes (their distillation is baked in) take just the 动作 group.
+        # 基础 adds pika flex and turbo_v4 from WF_classic.json on top.
         "drama": ["400"],
         "action": ["342", "344", "343"],
     },
@@ -470,7 +470,7 @@ def pick_profile(cfg, req):
     """(mode id, gpu) for a request: the one it names, else the first available; refused when unavailable."""
     gpu = gpu_info(cfg)
     modes = profile_list(cfg, gpu)
-    want = req.get("profile") or profiles.default_mode(modes)
+    want = profiles.resolve(req.get("profile") or profiles.default_mode(modes))  # a retired id runs its replacement
     found = next((m for m in modes if m["id"] == want), None)
     if not found:
         raise ValueError("未知的生产模式")
@@ -1673,7 +1673,7 @@ def generate(cfg, req, *, attempt=None):
 
 
 # ---------------------------------------------------------------- 🗣 数字人 (one photo + lines → talking clip)
-# The former Digital Human notebook's graph: TurboFusion, one Euler 8-step KSampler, SigmaShift 12/3, no LoRAs,
+# The former Digital Human notebook's graph (the model comes from the chosen mode), one Euler 8-step KSampler, SigmaShift 12/3, no LoRAs,
 # the photo's own aspect ratio. Its sampler and save node carry Toybox's ids (N_SAMPLER, "sv"), so progress,
 # finishing, the library and 🎬 reuse work exactly as for the other video jobs.
 DH_TEMPLATE = ROOT / "DH.json"

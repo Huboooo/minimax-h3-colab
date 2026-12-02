@@ -768,7 +768,9 @@ async function loadConfig() {
 
 // 生产模式: what the server says is installed and fits this card; FastH3 needs a reference (no 纯文字 / 首尾帧)
 const profileById = id => (state.config?.profiles || []).find(p => p.id === id);
-const profileLabel = id => profileById(id)?.label || id;
+// retired modes still named on old job cards (their jobs now run in the mode that replaced them)
+const RETIRED_MODES = { turbofusion: "标准（TurboFusion INT8，已停用）" };
+const profileLabel = id => profileById(id)?.label || RETIRED_MODES[id] || id;
 
 function syncProfile() {
   const modes = state.config?.profiles || [];

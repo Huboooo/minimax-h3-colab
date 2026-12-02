@@ -110,24 +110,24 @@ class VideoGraphTest(unittest.TestCase):
     def test_standard_matches_balanced_except_the_model(self):
         same = ("te", "vae", "loras", "sparse", "bridge", "schedule", "steps", "dh")
         for gpu in (L4, A100_80, G4):
-            std, bal = profiles.spec("turbofusion", gpu), profiles.spec("balanced", gpu)
+            std, bal = profiles.spec("hybrid", gpu), profiles.spec("balanced", gpu)
             self.assertEqual({k: std[k] for k in same}, {k: bal[k] for k in same})
             self.assertEqual({k: v for k, v in std["files"].items() if k != "unet"},
                              {k: v for k, v in bal["files"].items() if k != "unet"})
             self.assertNotEqual(std["files"]["unet"], bal["files"]["unet"])
-            a, b = build("turbofusion", gpu)[0], build("balanced", gpu)[0]
+            a, b = build("hybrid", gpu)[0], build("balanced", gpu)[0]
             unet = lambda wf: next(n for n in wf.values() if n["class_type"] == "UNETLoader")
             unet(a)["inputs"]["unet_name"] = unet(b)["inputs"]["unet_name"]
             self.assertEqual(a, b)  # same graph once the model file is set aside
-        self.assertNotIn("LoraLoaderModelOnly", classes(build("turbofusion", L4)[0]))  # 动作强度 关: bare
-        self.assertIn("BlockSparseAttention", classes(build("turbofusion", L4)[0]))
-        high = build("turbofusion", G4, intensity="high")[0]
+        self.assertNotIn("LoraLoaderModelOnly", classes(build("hybrid", L4)[0]))  # 动作强度 关: bare
+        self.assertIn("BlockSparseAttention", classes(build("hybrid", L4)[0]))
+        high = build("hybrid", G4, intensity="high")[0]
         strengths = {n["inputs"]["lora_name"]: n["inputs"]["strength_model"]
                      for n in high.values() if n["class_type"] == "LoraLoaderModelOnly"}
         self.assertEqual(strengths, {"H3_Combat_V2.safetensors": 0.845, "H3_SPEED_slider.safetensors": 2.6,
                                      "Motion_Repair.safetensors": 0.455})
         self.assertEqual(dangling(high), [])
-        self.assertNotIn("BlockSparseAttention", classes(build("turbofusion", G4)[0]))
+        self.assertNotIn("BlockSparseAttention", classes(build("hybrid", G4)[0]))
 
     def test_balanced_on_small_and_big_cards(self):
         small, _ = build("balanced", L4)
@@ -153,7 +153,7 @@ class VideoGraphTest(unittest.TestCase):
 
 class ScheduleTest(unittest.TestCase):
     def test_native_modes_use_simple_like_fxwl(self):
-        for pid in ("quality", "balanced", "turbofusion", "speed"):
+        for pid in ("quality", "balanced", "hybrid", "speed"):
             self.assertEqual(profiles.PROFILES[pid]["schedule"], "simple", pid)
 
     def test_beta57_option_still_builds(self):
@@ -176,12 +176,12 @@ class ActionLoraTest(unittest.TestCase):
         self.assertFalse(any("loras/" in f[1] for f in profiles.files("speed", G4)))
         modes = {m["id"]: m for m in profiles.available(G4, lambda f: True, lambda c: True)}
         self.assertEqual({k: m["intensity"] for k, m in modes.items()},
-                         {"quality": True, "balanced": True, "turbofusion": True, "classic": True, "speed": False})
+                         {"quality": True, "balanced": True, "hybrid": True, "classic": True, "speed": False})
 
     def test_bare_mode_counts_as_installed_without_loras(self):
         no_loras = lambda f: "loras/" not in f[1]
         modes = {m["id"]: m for m in profiles.available(G4, no_loras, lambda c: True)}
-        self.assertTrue(modes["turbofusion"]["available"])
+        self.assertTrue(modes["hybrid"]["available"])
         self.assertFalse(modes["classic"]["available"])  # its own stack needs them
 
 
@@ -189,7 +189,7 @@ class AttentionTest(unittest.TestCase):
     """注意力 on the page: 自动 follows the mode, sparse / dense override it, a small card stays sparse."""
 
     def test_override_on_a_big_card(self):
-        for pid in ("turbofusion", "balanced", "quality"):
+        for pid in ("hybrid", "balanced", "quality"):
             with self.subTest(mode=pid):
                 self.assertNotIn("BlockSparseAttention", classes(build(pid, G4)[0]))
                 sparse, _ = build(pid, G4, attention="sparse")
@@ -207,21 +207,21 @@ class AttentionTest(unittest.TestCase):
 
     def test_page_fields_and_timing_names(self):
         g4 = {m["id"]: m for m in profiles.available(G4, lambda f: True, lambda c: True)}
-        self.assertEqual((g4["turbofusion"]["sparse"], g4["classic"]["sparse"], g4["turbofusion"]["sparse_locked"]),
+        self.assertEqual((g4["hybrid"]["sparse"], g4["classic"]["sparse"], g4["hybrid"]["sparse_locked"]),
                          (False, True, False))
         self.assertTrue(profiles.available(L4, lambda f: True, lambda c: True)[0]["sparse_locked"])
-        self.assertEqual(profiles.timing_key("turbofusion", G4), "turbofusion")
-        self.assertEqual(profiles.timing_key("turbofusion", G4, False), "turbofusion")
-        self.assertEqual(profiles.timing_key("turbofusion", G4, True), "turbofusion+sparse")
+        self.assertEqual(profiles.timing_key("hybrid", G4), "hybrid")
+        self.assertEqual(profiles.timing_key("hybrid", G4, False), "hybrid")
+        self.assertEqual(profiles.timing_key("hybrid", G4, True), "hybrid+sparse")
         self.assertEqual(profiles.timing_key("classic", G4, False), "classic+dense")
         self.assertEqual(profiles.timing_key("balanced", L4, False), "balanced")
-        self.assertEqual(scope["attention_fields"]("turbofusion", G4, scope["attention_choice"]({"attention": "sparse"})),
-                         {"attention": "sparse", "timing": "turbofusion+sparse"})
+        self.assertEqual(scope["attention_fields"]("hybrid", G4, scope["attention_choice"]({"attention": "sparse"})),
+                         {"attention": "sparse", "timing": "hybrid+sparse"})
         self.assertIsNone(scope["attention_choice"]({"attention": "auto"}))
 
     def test_dh_override(self):
         wf = json.loads((ROOT / "DH.json").read_text(encoding="utf-8"))
-        profiles.apply(wf, "turbofusion", G4, kind="dh", sparse=True)
+        profiles.apply(wf, "hybrid", G4, kind="dh", sparse=True)
         self.assertIn("BlockSparseAttention", classes(wf))
         self.assertEqual(dangling(wf), [])
 
@@ -248,8 +248,8 @@ class AvailabilityTest(unittest.TestCase):
         return {m["id"]: m for m in profiles.available(gpu, has_file, has_node)}
 
     def test_card_thresholds(self):
-        cases = {"L4": (L4, {"turbofusion", "classic", "balanced"}),
-                 "A100_40": (A100_40, {"turbofusion", "classic", "balanced", "speed"}),
+        cases = {"L4": (L4, {"hybrid", "classic", "balanced"}),
+                 "A100_40": (A100_40, {"hybrid", "classic", "balanced", "speed"}),
                  "G4": (G4, set(profiles.ORDER))}
         for card, (gpu, want) in cases.items():
             with self.subTest(card=card):
@@ -259,34 +259,57 @@ class AvailabilityTest(unittest.TestCase):
                     self.assertIn("不足", modes[k]["reason"])
 
     def test_missing_files_or_nodes(self):
-        modes = self.modes(L4, has_file=lambda f: "dmad_pdmd" not in f[1], has_node=lambda c: c != "SelfLiftH3Sampler")
-        self.assertTrue(modes["turbofusion"]["available"])
-        self.assertIn("未安装", modes["balanced"]["reason"])
+        modes = self.modes(L4, has_file=lambda f: "Hybrid" not in f[1], has_node=lambda c: c != "SelfLiftH3Sampler")
+        self.assertTrue(modes["balanced"]["available"])
+        self.assertIn("未安装", modes["hybrid"]["reason"])
         self.assertIn("未安装", modes["classic"]["reason"])
-        self.assertEqual(profiles.default_mode(list(modes.values())), "turbofusion")
-        no_standard = self.modes(L4, has_file=lambda f: "TurboFusion" not in f[1])
-        self.assertEqual(profiles.default_mode(list(no_standard.values())), "balanced")  # best available
+        self.assertEqual(profiles.default_mode(list(modes.values())), "balanced")
+        no_default = self.modes(L4, has_file=lambda f: "dmad_pdmd" not in f[1])
+        self.assertEqual(profiles.default_mode(list(no_default.values())), "hybrid")  # best available
         nothing = self.modes(L4, has_file=lambda f: False)
-        self.assertEqual(profiles.default_mode(list(nothing.values())), "turbofusion")
+        self.assertEqual(profiles.default_mode(list(nothing.values())), "balanced")
         self.assertTrue(self.modes(G4)["speed"]["ref_only"])
         self.assertFalse(self.modes(G4)["quality"]["loras"])
 
     def test_unknown_card_is_small(self):
-        self.assertEqual({k for k, m in self.modes({}).items() if m["available"]}, {"turbofusion", "classic", "balanced"})
+        self.assertEqual({k for k, m in self.modes({}).items() if m["available"]}, {"hybrid", "classic", "balanced"})
 
 
 class NamingTest(unittest.TestCase):
     def test_names_carry_the_combination_and_quality_order(self):
-        self.assertEqual(profiles.ORDER, ("quality", "balanced", "turbofusion", "classic", "speed"))
+        self.assertEqual(profiles.ORDER, ("quality", "balanced", "hybrid", "classic", "speed"))
         labels = [profiles.PROFILES[p]["label"] for p in profiles.ORDER]
-        self.assertEqual(labels, ["极致画质（dmad_pdmd BF16）", "高质量（dmad_pdmd INT8）", "标准（TurboFusion INT8）",
+        self.assertEqual(labels, ["极致画质（dmad_pdmd BF16）", "高质量（dmad_pdmd INT8）", "官方底模（Hybrid DMAD-PDMD INT8）",
                                   "基础（PRISM INT8＋SelfLift）", "高速（FastH3 Omni）"])
-        self.assertEqual(profiles.DEFAULT, "turbofusion")
+        self.assertEqual(profiles.DEFAULT, "balanced")
+        self.assertEqual(profiles.name(profiles.spec("hybrid", L4)["files"]["unet"]),
+                         "Minimax-H3-Hybrid-DMAD-PDMD_int8.safetensors")
+
+
+class RetiredModeTest(unittest.TestCase):
+    """标准 (turbofusion) was retired for 高质量: old ids keep working everywhere they can come from."""
+
+    def test_old_id_runs_its_replacement(self):
+        self.assertEqual(profiles.resolve("turbofusion"), "balanced")
+        self.assertEqual(profiles.resolve("hybrid"), "hybrid")
+        self.assertNotIn("turbofusion", profiles.ORDER)
+        old, new = profiles.spec("turbofusion", G4), profiles.spec("balanced", G4)
+        self.assertEqual((old["id"], old["files"]), ("balanced", new["files"]))
+        self.assertEqual(build("turbofusion", G4)[0], build("balanced", G4)[0])
+        self.assertEqual(profiles.timing_key("turbofusion", G4, True), "balanced+sparse")
+
+    def test_notebook_copies_made_before_the_change(self):
+        # an old ① still asks for 'turbofusion' by name: it installs and labels 高质量 instead of failing
+        self.assertIsNone(profiles.hardware_problem("turbofusion", L4))
+        self.assertEqual(profiles.PROFILES["turbofusion"]["label"], "高质量（dmad_pdmd INT8）")
+        self.assertEqual(profiles.files_for(["turbofusion"], L4), profiles.files_for(["balanced"], L4))
+        with self.assertRaises(KeyError):
+            profiles.PROFILES["nope"]
 
 
 class DownloadListTest(unittest.TestCase):
     def test_shared_files_once(self):
-        files = profiles.files_for(["turbofusion", "balanced"], L4)
+        files = profiles.files_for(["hybrid", "balanced"], L4)
         self.assertEqual(len(files), len(set(files)))
         names = [profiles.name(f) for f in files]
         self.assertEqual(names.count("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"), 1)
