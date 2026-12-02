@@ -4,6 +4,7 @@ import copy
 import json
 from pathlib import Path
 import random
+import threading
 import sys
 import time
 import unittest
@@ -12,8 +13,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = {"DEFAULT_CONFIG", "N_COND", "N_SAMPLER", "N_SCHED", "N_BRIDGE", "N_CHUNK", "N_VAE", "N_AVAE",
          "N_CLIP", "N_SECONDS", "N_DECODE", "N_ADECODE", "N_PREVIEW", "PREVIEW_ONLY", "FPS",
-         "DEFAULT_STATS", "REF_WORK"}
-FUNCTIONS = {"pick_seed", "build_generate", "load_stats", "work_of", "scales", "median", "estimate"}
+         "DEFAULT_STATS", "REF_WORK", "STATS_SHARED", "LOW_RATIO"}
+FUNCTIONS = {"pick_seed", "build_generate", "load_stats", "update_stats", "work_of", "scales", "median", "estimate",
+             "low_steps", "split_durations", "learn", "run_seconds"}
 
 
 def wanted(node):
@@ -33,8 +35,13 @@ sys.path.insert(0, str(ROOT))
 import profiles  # noqa: E402  (pure data + graph helpers, safe to import without GPU deps)
 
 saved_stats = {}
+def save_stats(path, data):
+    saved_stats.clear()
+    saved_stats.update(copy.deepcopy(data))
+
+
 scope = {"json": json, "random": random, "time": time, "ROOT": ROOT, "profiles": profiles, "bypass": profiles.bypass,
-         "STATS_PATH": None,
+         "STATS_PATH": None, "lock": threading.Lock(), "save_json": save_stats,
          "has_chunk_ffn": lambda cfg: False, "load_json": lambda path, default: copy.deepcopy(saved_stats)}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(ROOT / "server.py"), "exec"), scope)
 
@@ -98,15 +105,48 @@ class TimingTest(unittest.TestCase):
     def setUp(self):
         saved_stats.clear()
 
-    def test_old_selflift_stats_carry_over(self):
-        saved_stats.update({"pre": 20.0, "low_step": 3.0, "high_step": 11.0, "transition": 2.0, "post": 30.0,
-                            "rewrite": 40.0, "runs": 5})
-        stats = scope["load_stats"]()
-        self.assertEqual((stats["step"], stats["pre"], stats["post"], stats["runs"]), (11.0, 20.0, 30.0, 5))
-        for gone in ("low_step", "high_step", "transition"):
-            self.assertNotIn(gone, stats)
+    def test_sampling_times_are_kept_per_card(self):
+        # an older version's top-level timings came from an unknown card (often an L4): a known card ignores them
+        saved_stats.update({"pre": 20.0, "step": 30.0, "step_quality": 25.0, "high_step": 11.0, "rewrite": 40.0,
+                            "img_api": 9.0, "gpus": {"G4": {"step": 4.0, "step_quality": 3.0}}})
+        g4 = scope["load_stats"]("G4")
+        self.assertEqual((g4["step"], g4["step_quality"], g4["pre"], g4["rewrite"], g4["img_api"]),
+                         (4.0, 3.0, scope["DEFAULT_STATS"]["pre"], 40.0, 9.0))
+        self.assertEqual(scope["load_stats"]("L4")["step"], scope["DEFAULT_STATS"]["step"])
+        legacy = scope["load_stats"]()
+        self.assertEqual((legacy["step"], legacy["step_quality"], legacy["pre"]), (30.0, 25.0, 20.0))
+        self.assertNotIn("high_step", legacy)
         saved_stats.clear()
         self.assertEqual(scope["load_stats"](), scope["DEFAULT_STATS"])
+
+    def test_update_stats_puts_sampling_under_the_card(self):
+        scope["update_stats"]({"step_classic": 10.0, "img_api": 20.0}, gpu="G4")
+        scope["update_stats"]({"step_classic": 20.0}, gpu="G4")
+        self.assertEqual(saved_stats, {"img_api": 20.0, "gpus": {"G4": {"step_classic": 14.0}}})
+
+    def test_selflift_queued_estimate_counts_low_steps_cheaper(self):
+        job = dict(self.JOB, profile="classic")
+        stats = dict(scope["DEFAULT_STATS"], step_classic=10.0, low_classic=2.0)
+        eta = scope["estimate"](job, None, stats)[2]
+        self.assertAlmostEqual(eta, stats["pre"] + 4 * 2.0 + 4 * 10.0 + stats["post"], places=3)
+        # not measured yet: low steps at the default ratio of the full-resolution step
+        eta = scope["estimate"](job, None, scope["DEFAULT_STATS"])[2]
+        step = scope["DEFAULT_STATS"]["step"]
+        self.assertAlmostEqual(eta, stats["pre"] + 4 * step * scope["LOW_RATIO"] + 4 * step + stats["post"], places=3)
+        # 🗣 数字人 samples one pass even in classic mode
+        self.assertEqual(scope["low_steps"](dict(job, mode="dh")), 0)
+
+    def test_learn_splits_selflift_steps(self):
+        now = time.time()
+        # low steps 2 s apart, the switch step holds the upscale, full-resolution steps 10 s apart
+        times = [0, 2, 4, 6, 20, 30, 40, 50]
+        st = {"started": now - 100, "finished": now - 100 + 60,
+              "steps": [(now - 100 + 5 + t, i + 1) for i, t in enumerate(times)]}
+        scope["learn"](dict(self.JOB, profile="classic"), st, "G4")
+        card = saved_stats["gpus"]["G4"]
+        self.assertEqual((card["low_classic"], card["step_classic"]), (2.0, 10.0))
+        self.assertEqual(scope["run_seconds"](st), 60)
+        self.assertIsNone(scope["run_seconds"]({"started": None}))
 
     def test_queued_estimate_is_pre_steps_post(self):
         stats = scope["DEFAULT_STATS"]

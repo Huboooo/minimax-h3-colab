@@ -52,6 +52,7 @@ CONFIG_PATH = DATA / "config.json"
 JOBS_PATH = DATA / "jobs.json"
 FOLDERS_PATH = LIBRARY / "folders.json"
 STATS_PATH = DATA / "stats.json"
+STATS_SHARED = ("rewrite", "img_api")  # API round trips: the same whatever the card
 # API keys are kept apart from the settings, so settings can sync to Drive while keys stay local.
 SECRETS_PATH = Path(os.environ.get("H3TOYBOX_SECRETS") or DATA / "secrets.json")
 PORT = int(os.environ.get("H3TOYBOX_PORT", 8190))
@@ -183,17 +184,16 @@ def deep_merge(base, extra):
     return base
 
 
-def update_stats(sample, digits=3, *, count_run=False):
-    """Fold measured times into stats.json as a moving average. With count_run, the first counted run
-    replaces the built-in defaults instead of averaging with them."""
+def update_stats(sample, digits=3, *, gpu=""):
+    """Fold measured times into stats.json as a moving average (a key seen for the first time takes the
+    measurement as is). API round trips sit at the top level; sampling times go under this card's name."""
     with lock:
-        stats = load_stats()
-        fresh = count_run and not stats.get("runs")
+        saved = load_json(STATS_PATH, {})
+        card = saved.setdefault("gpus", {}).setdefault(gpu, {}) if gpu else saved
         for k, v in sample.items():
-            stats[k] = round(v if fresh or k not in stats else stats[k] * 0.6 + v * 0.4, digits)
-        if count_run:
-            stats["runs"] = stats.get("runs", 0) + 1
-        save_json(STATS_PATH, stats)
+            box = saved if k in STATS_SHARED else card
+            box[k] = round(v if box.get(k) is None else box[k] * 0.6 + v * 0.4, digits)
+        save_json(STATS_PATH, saved)
 
 
 def pick_seed(value):
@@ -553,19 +553,28 @@ class Monitor(threading.Thread):
 
 MONITOR = Monitor()
 
-# Defaults measured on an RTX 5090 at 1664x928, 124 frames; "step" is one full-resolution sampling step.
+# Defaults measured on an RTX 5090 at 1664x928, 124 frames. "step" is one full-resolution sampling step,
+# step_<mode> the same measured for one production mode, low_<mode> one SelfLift low-resolution step.
 REF_WORK = 1664 * 928 * 124
-DEFAULT_STATS = {"pre": 12.0, "step": 8.9, "post": 16.0, "rewrite": 25.0, "runs": 0}
+DEFAULT_STATS = {"pre": 12.0, "step": 8.9, "post": 16.0, "rewrite": 25.0}
+LOW_RATIO = 3.4 / 8.9  # SelfLift low-resolution step / full-resolution step, until this card has measured both
 
 
-def load_stats():
-    """stats.json over the defaults. Files from the SelfLift era kept the full-resolution step as "high_step"."""
+def gpu_name(cfg):
+    return str(gpu_info(cfg).get("name") or "").strip()
+
+
+def load_stats(gpu=""):
+    """The defaults, then the API timings, then the sampling timings measured on this card. Sampling times
+    are kept per GPU name because one Drive folder serves L4, A100 and G4 sessions; the top-level timings an
+    older version wrote were measured on some unknown card, so they are only used when the card is unknown."""
     saved = load_json(STATS_PATH, {})
-    if "step" not in saved and "high_step" in saved:
-        saved["step"] = saved["high_step"]
-    for k in ("low_step", "high_step", "transition"):
-        saved.pop(k, None)
-    return {**DEFAULT_STATS, **saved}
+    shared = {k: saved[k] for k in STATS_SHARED if k in saved}
+    if gpu:
+        card = (saved.get("gpus") or {}).get(gpu, {})
+    else:
+        card = {k: v for k, v in saved.items() if k in DEFAULT_STATS or k.startswith(("step_", "low_"))}
+    return {**DEFAULT_STATS, **shared, **card}
 
 
 def work_of(job):
@@ -581,47 +590,89 @@ def median(values):
     return sorted(values)[len(values) // 2]
 
 
+def low_steps(job):
+    """How many of the job's steps SelfLift samples at low resolution (0 for single-pass sampling)."""
+    if job.get("mode") == "dh":
+        return 0
+    return int((profiles.PROFILES.get(job.get("profile")) or {}).get("low_steps", 0))
+
+
+def split_durations(steps, n_low):
+    """Seconds per sampling step, split into low- and full-resolution steps. ComfyUI reports SelfLift's
+    steps as one count; the step right after the switch also holds the latent upscale, so it counts as neither."""
+    low, high = [], []
+    for (t0, _), (t1, v) in zip(steps, steps[1:]):
+        if v <= n_low:
+            low.append(t1 - t0)
+        elif v > n_low + 1:
+            high.append(t1 - t0)
+    return low, high
+
+
 def estimate(job, st, stats):
     """Returns (stage, percent 0-100, eta seconds or None)."""
     lin, att = scales(job)
-    n = int(job.get("steps", 8))
-    pre, step = stats["pre"] * lin, stats.get(f"step_{job.get('profile')}", stats["step"]) * att
-    post = stats["post"] * lin + (12 if job.get("extend") else 0)
+    n, n_low = int(job.get("steps", 8)), low_steps(job)
+    profile = job.get("profile")
+    pre, post = stats["pre"] * lin, stats["post"] * lin + (12 if job.get("extend") else 0)
+    high = stats.get(f"step_{profile}", stats["step"])
+    low = stats.get(f"low_{profile}", high * LOW_RATIO)
+    ratio, high, low = high / low, high * att, low * att
     now = time.time()
     if not st or not st.get("started"):
-        return "queued", 0, pre + n * step + post
+        return "queued", 0, pre + n_low * low + (n - n_low) * high + post
     elapsed = now - st["started"]
     steps = st["steps"]
     node = st.get("node")
     if node == N_SAMPLER and steps and steps[-1][1] < n:
-        if len(steps) > 1:  # measured seconds per step so far
-            step = median([steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))])
+        measured_low, measured_high = split_durations(steps, n_low)
+        if measured_low:
+            low = median(measured_low)
+            high = low * ratio
+        if measured_high:
+            high = median(measured_high)
+        v, since = steps[-1][1], now - steps[-1][0]
         stage = "sample"
-        remain = max(0.0, (n - steps[-1][1]) * step - (now - steps[-1][0])) + post
+        if v < n_low:
+            remain = max(0.0, (n_low - v) * low - since) + (n - n_low) * high + post
+        else:
+            remain = max(0.0, (n - v) * high - since) + post
     elif steps or node in (N_DECODE, N_ADECODE) or (node and st["nodes_seen"].get(N_SAMPLER)):
         stage = "decode"
         remain = max(2.0, post - (now - (st["node_since"] or now)))
     else:
         stage = "prepare"
-        remain = max(3.0, pre - elapsed) + n * step + post
+        remain = max(3.0, pre - elapsed) + n_low * low + (n - n_low) * high + post
     percent = max(1, min(99, int(100 * elapsed / (elapsed + remain))))
     return stage, percent, remain
 
 
-def learn(job, st):
-    """Fold a finished job's measured stage times into stats.json (exponential moving average)."""
+def learn(job, st, gpu):
+    """Fold a finished job's measured stage times into this card's stats (exponential moving average)."""
     steps = st.get("steps") or []
     if not st.get("started") or len(steps) < 3:
         return
     lin, att = scales(job)
     end = st.get("finished") or time.time()
+    profile = job.get("profile")
+    low, high = split_durations(steps, low_steps(job))
     sample = {"pre": max(0.0, steps[0][0] - st["started"]) / lin,
-              f"step_{job['profile']}" if job.get("profile") else "step":
-                  median([steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))]) / att,
               "post": max(0.0, end - steps[-1][0]) / lin}
     if job.get("extend"):
         sample["post"] = max(0.0, sample["post"] - 12 / lin)
-    update_stats(sample, count_run=True)
+    if high:
+        sample[f"step_{profile}" if profile else "step"] = median(high) / att
+    if low and profile:
+        sample[f"low_{profile}"] = median(low) / att
+    update_stats(sample, gpu=gpu)
+
+
+def run_seconds(st):
+    """How long ComfyUI spent on the job, queue wait excluded; None when the start was not seen. The history
+    entry can show up before the websocket's finish event, so an unfinished state counts up to now."""
+    if st and st.get("started"):
+        return round((st.get("finished") or time.time()) - st["started"])
+    return None
 
 
 # ---------------------------------------------------------------- asset library
@@ -1767,7 +1818,8 @@ def image_worker(job_id, provider, conf, prompt, refs, aspect, size):
         with Image.open(io.BytesIO(data)) as im:
             im.save(OUTPUTS / name, format="PNG")
             width, height = im.size
-        update_job(job_id, status="done", image_file=name, width=width, height=height, finished=time.time())
+        update_job(job_id, status="done", image_file=name, width=width, height=height, finished=time.time(),
+                   run_seconds=round(time.time() - t0))
         update_stats({"img_api": time.time() - t0}, digits=1)
     except Exception as e:
         update_job(job_id, status="error", error=str(e)[:600], finished=time.time())
@@ -1837,6 +1889,7 @@ def _refresh_jobs(cfg):
             save_json(JOBS_PATH, jobs)
     # picture jobs are updated by their own API thread; only ComfyUI jobs are polled here
     pending = [j for j in jobs if j["status"] in ("queued", "running", "joining") and j.get("mode") != "image"]
+    gpu = gpu_name(cfg) if pending else ""
     if pending:
         try:
             q = comfy(cfg, "/queue")
@@ -1854,11 +1907,11 @@ def _refresh_jobs(cfg):
             if entry:
                 st = MONITOR.snapshot(job["id"])
                 if st:
-                    learn(job, st)
+                    learn(job, st, gpu)
                 if entry["status"].get("status_str") == "error":
                     job.update(status="error", error=execution_error(entry))
                     continue
-                job.update(video=saved_video(entry), finished=time.time())
+                job.update(video=saved_video(entry), finished=time.time(), run_seconds=run_seconds(st))
                 if job.get("extend") and job["video"]:
                     job["status"] = "joining"
                     joins.append(job)
@@ -1876,7 +1929,7 @@ def _refresh_jobs(cfg):
         for job in joins:
             JOINING_JOBS.add(job["id"])
             threading.Thread(target=join_worker, args=(cfg, dict(job)), daemon=True).start()
-    stats = load_stats()
+    stats = load_stats(gpu)
     for job in jobs:
         if job["status"] in ("queued", "running"):
             if job.get("mode") == "image":

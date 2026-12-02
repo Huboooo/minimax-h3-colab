@@ -1146,6 +1146,11 @@ mark.m-bad { background: rgba(239, 68, 68, 0.15); border-bottom: 2px solid #ef44
   background: #f1f5f9;
   color: var(--ink-soft);
 }
+.job .jmeta span.took {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
 .job .jmeta span.task {
   background: #eff6ff;
   color: #1d4ed8;

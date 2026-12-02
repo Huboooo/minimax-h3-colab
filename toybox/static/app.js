@@ -70,6 +70,13 @@ function fmtEta(sec) {
   return "还要约 " + (m ? `${m} 分 ` : "") + `${s} 秒`;
 }
 
+// how long a finished job actually took (ComfyUI or the picture API, queue wait excluded)
+function fmtRun(j) {
+  if (j.run_seconds == null) return "";
+  const m = Math.floor(j.run_seconds / 60), s = j.run_seconds % 60;
+  return `<span class="took" title="实际生成用时，不含排队">⏱ 用时 ${m ? `${m} 分 ` : ""}${s} 秒</span>`;
+}
+
 // ------------------------------------------------------------ library
 async function loadLibrary() {
   [state.library, state.folders] = await Promise.all([api("api/library"), api("api/folders")]);
@@ -570,7 +577,7 @@ function renderJobs() {
   const html = state.jobs.map(j => {
     const skill = j.skill ? (state.config?.skills.find(s => s.id === j.skill)?.title || j.skill) : "";
     return `<div class="job" data-id="${j.id}">${jobMedia(j)}<div class="jbody">
-      <div class="jmeta"><span class="st ${j.status}">${STATUS[j.status]}</span>
+      <div class="jmeta"><span class="st ${j.status}">${STATUS[j.status]}</span>${fmtRun(j)}
         <span class="task">${TASK_NAME[j.task] || "参考"}${j.extend ? "＋延伸" : ""}</span>
         <span>${j.width ? `${j.width}×${j.height}` : `${j.aspect} ${j.resolution}`}</span>
         ${j.profile ? `<span>${esc(profileLabel(j.profile))}</span>` : ""}
