@@ -48,18 +48,27 @@ TOYBOX = [
 | ✨ 提示词改写 | 把中文描述扩写成 H3 规格的英文提示词，可选导演 Skill |
 | 📁 素材库 | 图片、视频、声音拖进文件夹整理 |
 
-## 生产模式（在 ① 勾选安装，网页上每条任务再选）
-| 模式（按推测的画质从高到低） | 说明 | 显卡 | 单独安装约 |
-|---|---|---|---|
-| 极致画质（dmad_pdmd BF16） | BF16 主模型＋BF16 文本编码器＋FP16 VAE，默认不挂 LoRA | 75 GiB 以上（A100 80GB、G4） | 98 GB |
-| 高质量（dmad_pdmd INT8，默认） | TriPRISM dmad_pdmd，默认不挂 LoRA；全分辨率 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
-| 官方底模（Hybrid DMAD-PDMD INT8） | 官方 MiniMax H3 首尾帧版＋参考版分层混合（不掺社区模型），同样内置 DMAD＋PDMD；除了主模型，设置和高质量完全一样 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 39 GB（大卡 44 GB） |
-| 基础（PRISM INT8＋SelfLift） | dseditor 原版的组合：PRISM＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
-| 高速（FastH3 Omni） | G4 用 NVFP4，其他卡用 INT8，**只能用于参考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
+## 生产模式（在 ① 勾选安装要用的模型）
+网页上每条任务分别选四样，互不影响：
 
-- 画质排序是根据模型精度和采样设置的推测，还没有实测对比；最值得比的是高质量和官方底模（产品、物件还原度可能不同）。原本的「标准（TurboFusion）」已停用，旧任务会自动改用高质量。
-- 几种模式共用的文本编码器、VAE 只下载一次；每种模式都顺带下载 4 个 Toybox LoRA，动作强度不是「关」时挂上动作组；显卡不够的模式勾了也会自动跳过。
-- 视频位移 12、音频位移 3；其他 LoRA 与语义桥镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
+| 选项 | 内容 |
+|---|---|
+| **生产模式**（模型） | 下表四种，默认高质量 |
+| **采样** | 自动（1080P 用两段式，480P／720P 用全分辨率）／两段式（快：前 4 步低分辨率，潜空间放大后再跑 4 步全分辨率）／全分辨率（细：8 步都在目标分辨率） |
+| **注意力** | 自动／稀疏（快）／完整（细）；L4 这类小卡固定稀疏 |
+| **动作强度** | 关＝不挂 LoRA；低／中／高＝挂上动作组 LoRA（⚙ 设置里分组） |
+
+| 模型（按推测的画质从高到低） | 说明 | 显卡 | 单独安装约 |
+|---|---|---|---|
+| 极致画质（dmad_pdmd BF16） | BF16 主模型＋BF16 文本编码器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
+| 高质量（dmad_pdmd INT8，默认） | TriPRISM dmad_pdmd：社区三模型合并，内置 DMAD＋PDMD 8 步加速 | L4 起 | 41 GB（大卡 46 GB） |
+| 官方底模（Hybrid DMAD-PDMD INT8） | 官方 MiniMax H3 首尾帧版＋参考版分层混合（不掺社区模型），同样内置 DMAD＋PDMD；其他设置和高质量完全一样 | L4 起 | 40 GB（大卡 45 GB） |
+| 高速（FastH3 Omni） | G4 用 NVFP4，其他卡用 INT8；**只能用于参考生成**，不能两段式、不挂 LoRA | 38 GiB 以上 | 35 GB（G4）／44 GB |
+
+- 画质排序是根据模型精度推测的，还没有实测对比；最值得比的是高质量和官方底模（产品、物件还原度可能不同），以及两段式和全分辨率。
+- 文本编码器、VAE、4 个 Toybox LoRA 和两段式用的潜空间放大器只下载一次；32 GiB 以上的卡用 FP16 VAE、注意力默认完整；显卡不够的模型勾了也会自动跳过。
+- 停用：「标准（TurboFusion）」和「基础（PRISM＋SelfLift）」；旧任务、短片记录、旧笔记本副本里的它们都会自动改用高质量（基础的两段式现在任何模型都能选）。
+- 视频位移 12、音频位移 3，Euler＋simple 8 步；LoRA 与放大器镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
 
 最新版：<https://github.com/Huboooo/minimax-h3-colab>"""),
     code("""#@title ① 一键部署（可以重跑：已装、已下载的会跳过，程序会更新，ComfyUI 与 H3 Toybox 会重启）
@@ -71,12 +80,10 @@ SAVE_API_KEYS = False  #@param {type:"boolean"}
 #@markdown #### 要安装的生产模式（只下载勾选的，网页上每条任务再选；按推测的画质从高到低排；显卡不够的会自动跳过）
 #@markdown 极致画质（dmad_pdmd BF16）：BF16 主模型＋BF16 文本编码器＋FP16 VAE，要 75 GiB 以上的卡（A100 80GB、G4），约 98 GB
 极致画质 = False  #@param {type:"boolean"}
-#@markdown 高质量（dmad_pdmd INT8）：默认，默认不挂 LoRA，L4 起，约 40 GB
+#@markdown 高质量（dmad_pdmd INT8）：默认，L4 起，约 41 GB（含 LoRA 与两段式的放大器）
 高质量 = True  #@param {type:"boolean"}
-#@markdown 官方底模（Hybrid DMAD-PDMD INT8）：官方权重分层混合，除了主模型设置和高质量一样，L4 起，约 39 GB（和高质量一起装只多 19 GB）
+#@markdown 官方底模（Hybrid DMAD-PDMD INT8）：官方权重分层混合，除了主模型设置和高质量一样，L4 起，约 40 GB（和高质量一起装只多 19 GB）
 官方底模 = False  #@param {type:"boolean"}
-#@markdown 基础（PRISM INT8＋SelfLift）：dseditor 原版的组合，L4 起，约 44 GB（和高质量一起装只多 24 GB）
-基础 = False  #@param {type:"boolean"}
 #@markdown 高速（FastH3 Omni）：只能用于参考生成，要 38 GiB 以上的卡，约 35～44 GB
 高速 = False  #@param {type:"boolean"}
 import importlib, json, os, shutil, subprocess, sys, time, urllib.request
@@ -173,11 +180,9 @@ if SAVE_TO_DRIVE and found.startswith('已有 0 个素材、0 条'):
 step('3/5 安装／更新程序…')
 clone('https://github.com/Comfy-Org/ComfyUI.git', COMFY)
 NODES = {
-    'minimax-h3-audio-t8': 'https://github.com/T8mars/comfyui-minimax-h3-audio-T8',           # 语义桥 Semantic Bridge
     'ComfyUI-H3-Motion-Context': 'https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context',  # 延伸视频（气锁）
+    'comfyui-SelfLift': 'https://github.com/facok/comfyui-SelfLift',                          # 两段式采样（低清→潜空间放大→高清）
 }
-if 基础:  # 只有基础用 SelfLift（低清→潜空间放大→高清）
-    NODES['comfyui-SelfLift'] = 'https://github.com/facok/comfyui-SelfLift'
 
 for name, url in NODES.items():
     clone(url, COMFY / 'custom_nodes' / name)
@@ -201,7 +206,7 @@ from huggingface_hub import HfApi, hf_hub_download
 sys.path.insert(0, str(APP))
 import profiles
 importlib.reload(profiles)
-WANT = {'quality': 极致画质, 'balanced': 高质量, 'hybrid': 官方底模, 'classic': 基础, 'speed': 高速}
+WANT = {'quality': 极致画质, 'balanced': 高质量, 'hybrid': 官方底模, 'speed': 高速}
 MODES = []
 for pid, on in WANT.items():
     why = on and profiles.hardware_problem(pid, GPU)
@@ -397,7 +402,7 @@ for line in reversed(log):
         break
 print('\\n'.join(reversed(picked)) or '（没有相关记录）')
 sparse_lines = sum(any(k in l.lower() for k in ('sparse', 'sol-attn', 'sol_attn')) for l in log)
-print(f'→ 记录里提到稀疏注意力 {sparse_lines} 次。用「稀疏（快）」或基础模式跑完一条后还是 0 次，表示稀疏注意力没有真的生效。')
+print(f'→ 记录里提到稀疏注意力 {sparse_lines} 次。用「稀疏（快）」跑完一条后还是 0 次，表示稀疏注意力没有真的生效。')
 
 print('---- 安装（/content/h3_setup.log）----')
 print(tail('/content/h3_setup.log', 1500))

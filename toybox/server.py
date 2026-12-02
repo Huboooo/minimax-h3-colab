@@ -85,12 +85,9 @@ DEFAULT_CONFIG = {
         "gemini": {"base_url": "", "api_key": "", "model": "gemini-3.8-flash"},
         "openai": {"base_url": "", "api_key": "", "model": ""},
     },
-    # LoRA node ids in WF.json. "drama" LoRAs always apply; "action" LoRAs apply only
-    # when motion intensity is on, with strength = template strength * multiplier.
+    # LoRA node ids in WF.json that form the 动作 group: hung only while 动作强度 is not 关, with strength =
+    # template strength * multiplier. Every other LoRA in the template is bypassed (⚙ 设置 sorts them).
     "loras": {
-        # 文戏 (drama) hangs in 基础 only; the bare modes (their distillation is baked in) take just the 动作 group.
-        # 基础 adds pika flex and turbo_v4 from WF_classic.json on top.
-        "drama": ["400"],
         "action": ["342", "344", "343"],
     },
     "intensity_multipliers": {"low": 0.6, "mid": 1.0, "high": 1.3},
@@ -125,7 +122,7 @@ MACHINE = ("comfy_url", "comfy_input_dir", "skills_dir", "gpu")
 IMAGE_SIZES = ("1K", "2K", "4K")
 
 # Node ids in WF.json that the server rewires
-N_COND, N_SAMPLER, N_SCHED, N_BRIDGE, N_CHUNK = "265", "397", "261", "402", "401"
+N_COND, N_SAMPLER, N_SCHED, N_CHUNK = "265", "397", "261", "401"
 N_VAE, N_AVAE, N_CLIP, N_SECONDS = "36", "37", "38", "259"
 N_DECODE, N_ADECODE = "253", "254"
 N_PREVIEW = "329"  # ModelPreviewOverrideKJ: a pass-through only the ComfyUI canvas needs
@@ -243,6 +240,8 @@ def migrate_config(saved):
     stale = {"rewriter": ("model", "thinking", "mtp", "top_k"),
              "agent": ("base_url", "model", "gemini_model", "gemini_key_file", "lmstudio_no_thinking"),
              "image": ("engine", "ph3", "unet", "clip", "vae", "steps", "cfg", "spec_t2i", "spec_edit", "installed")}
+    if isinstance(saved.get("loras"), dict):  # the 文戏 group went with the former 基础 mode
+        saved["loras"] = {"action": [str(x) for x in saved["loras"].get("action", [])]}
     for section, keys in stale.items():
         group = saved.get(section)
         if not isinstance(group, dict):
@@ -371,7 +370,8 @@ def requeue_lost(cfg, job):
     if not path.is_file():  # queued by a version that kept no copy: build it again from what the job recorded
         try:
             req = {k: job.get(k) for k in ("mode", "prompt", "final_prompt", "tray", "first_id", "last_id", "seconds",
-                                           "aspect", "resolution", "intensity", "skill", "seed", "profile", "attention")}
+                                           "aspect", "resolution", "intensity", "skill", "seed", "profile", "attention",
+                                           "sampling")}
             fresh = generate_dh(cfg, req) if job.get("mode") == "dh" else generate(cfg, req)
         except Exception as e:
             job.update(status="error", error=f"ComfyUI 重启后重新排队失败：{e}（可以按「加载参数」重新生成）"[:600])
@@ -658,10 +658,13 @@ def median(values):
 
 
 def low_steps(job):
-    """How many of the job's steps SelfLift samples at low resolution (0 for single-pass sampling)."""
+    """How many of the job's steps SelfLift samples at low resolution (0 for single-pass sampling). Jobs record
+    it; jobs from before that ran in the former 基础 mode, which always sampled 4 of its 8 steps low."""
     if job.get("mode") == "dh":
         return 0
-    return int((profiles.PROFILES.get(job.get("profile")) or {}).get("low_steps", 0))
+    if "low_steps" in job:
+        return int(job["low_steps"])
+    return profiles.LOW_STEPS if job.get("profile") == "classic" else 0
 
 
 def split_durations(steps, n_low):
@@ -1523,17 +1526,36 @@ def check_loras(cfg, wf):
         raise ValueError("动作强度要用的 LoRA 还没下载（" + "、".join(missing) + "）：重跑笔记本 ① 会补上，或先把动作强度设成「关」")
 
 
-def attention_fields(profile, gpu, sparse):
-    """What a job records about its attention: the setting that ran and the stats name its step times go under."""
-    used = profiles.spec(profile, gpu, sparse)["sparse"]
-    return {"attention": "sparse" if used else "dense", "timing": profiles.timing_key(profile, gpu, sparse)}
+def sampling_choice(cfg, req, profile, gpu):
+    """The page's 采样 choice → two-stage or not. 自动 runs two stages at 1080P, where full-resolution sampling
+    costs several times more (the usual community way: about 0.9 MP natively, upscale the latent beyond that),
+    and one full-resolution pass below. 两段式 is refused, with the reason, where it cannot run."""
+    choice = req.get("sampling") or "auto"
+    if choice == "full":
+        return False
+    mode = next((m for m in profile_list(cfg, gpu) if m["id"] == profile), None)
+    ready = bool(mode and mode["two_stage"])
+    if choice == "two_stage":
+        if not ready:
+            raise ValueError("这次不能用两段式采样：" + (mode["two_stage_reason"] if mode else "未知的生产模式"))
+        return True
+    return ready and req.get("resolution") == "1080P"
 
 
-def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profile=profiles.DEFAULT, gpu=None):
+def job_fields(profile, gpu, sparse, two_stage=False):
+    """What a job records about how it samples: attention and sampling that ran, the low-resolution step count
+    (for the progress estimate) and the stats name its step times go under."""
+    p = profiles.spec(profile, gpu, sparse, two_stage)
+    return {"attention": "sparse" if p["sparse"] else "dense", "sampling": "two_stage" if two_stage else "full",
+            "low_steps": p["low_steps"], "timing": profiles.timing_key(profile, gpu, sparse, two_stage)}
+
+
+def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profile=profiles.DEFAULT, gpu=None,
+                   two_stage=False):
     spec = profiles.spec(profile, gpu)
     if spec.get("ref_only") and (task != "Ref2VA" or not (chosen["image"] or chosen["video"])):
         raise ValueError(f"「{spec['label']}」模式只能用于参考生成：至少放一张图片或一段视频当参考")
-    wf = json.loads((ROOT / spec.get("template", "WF.json")).read_text(encoding="utf-8"))
+    wf = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
     # nodes only the ComfyUI canvas needs: the preview pass-through is rewired around, the rest dropped
     if N_PREVIEW in wf:
         bypass(wf, N_PREVIEW)
@@ -1587,7 +1609,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profi
         wf["ev"] = {"class_type": "LoadVideo", "inputs": {"file": src_job["tail_name"]}}
         wf["ec"] = {"class_type": "GetVideoComponents", "inputs": {"video": ["ev", 0]}}
         wf["mc"] = {"class_type": "MiniMaxH3MotionContext", "inputs": {
-            "conditioning": [N_BRIDGE, 0], "vae": [N_VAE, 0], "latent": [N_COND, 1],
+            "conditioning": [N_COND, 0], "vae": [N_VAE, 0], "latent": [N_COND, 1],
             "context_length": str(ext["context_length"]), "audio_context_length": int(ext["audio_context_length"]),
             "hold": ext["hold"], "geiru_drop": bool(ext["geiru_drop"]), "sound_release": int(ext["sound_release"]),
             "context_frames": ["ec", 0], "audio_vae": [N_AVAE, 0], "context_audio": ["ec", 1]}}
@@ -1610,8 +1632,9 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profi
             bypass(wf, node_id)
         else:
             node["inputs"]["strength_model"] = round(node["inputs"]["strength_model"] * mult, 4)
-    # bare modes skip the 文戏 group but still hang the 动作 group: the ones left after the intensity step above
-    profiles.apply(wf, profile, gpu, sparse=attention_choice(req), keep_loras=cfg["loras"]["action"])
+    # the 动作 group left after the intensity step above stays; every other LoRA is bypassed
+    profiles.apply(wf, profile, gpu, sparse=attention_choice(req), keep_loras=cfg["loras"]["action"],
+                   two_stage=two_stage)
     profiles.set_seed(wf, seed)
     return wf, seed
 
@@ -1648,7 +1671,8 @@ def generate(cfg, req, *, attempt=None):
         conform(LIBRARY / src["file"], Path(cfg["comfy_input_dir"]) / tail, *size, src.get("has_audio"),
                 tail=cfg["extend"]["tail_seconds"])
         src_job = {"tail_name": tail}
-    wf, seed = build_generate(cfg, final_text, chosen, task, req, size, src_job, profile, gpu)
+    two_stage = sampling_choice(cfg, req, profile, gpu)
+    wf, seed = build_generate(cfg, final_text, chosen, task, req, size, src_job, profile, gpu, two_stage)
     check_loras(cfg, wf)
     job = {"id": job_id, "created": time.time(), "status": "queued", "mode": mode, "task": task,
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": req["aspect"],
@@ -1656,7 +1680,7 @@ def generate(cfg, req, *, attempt=None):
            "intensity": req.get("intensity", "off"), "skill": req.get("skill") or "", "tray": req.get("tray", []),
            "first_id": req.get("first_id"), "last_id": req.get("last_id"),
            "steps": int(wf[N_SCHED]["inputs"]["steps"]), "profile": profile,
-           **attention_fields(profile, gpu, attention_choice(req))}
+           **job_fields(profile, gpu, attention_choice(req), two_stage)}
     if src:
         job["extend"] = {"source_id": src["id"], "source_name": src["name"], "tail": src_job["tail_name"],
                          "has_audio": src.get("has_audio", False)}
@@ -1728,7 +1752,7 @@ def generate_dh(cfg, req):
            "resolution": resolution, "width": round32(pw * scale), "height": round32(ph * scale), "seconds": seconds,
            "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}],
            "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "profile": profile,
-           **attention_fields(profile, gpu, sparse)}
+           **job_fields(profile, gpu, sparse)}
     save_job(job)
     return job
 
@@ -2452,7 +2476,7 @@ def agent_worker(cfg, run_id, revise=None, *, resume=False):
             req = {"mode": "ref", "prompt": segment_prompt(plan, k), "tray": tray, "seconds": seg["seconds"],
                    "aspect": run["aspect"], "resolution": run["resolution"], "intensity": run.get("intensity", "off"),
                    "skill": run.get("skill", ""), "seed": None, "profile": run.get("profile"),
-                   "attention": run.get("attention")}
+                   "attention": run.get("attention"), "sampling": run.get("sampling")}
             checkpoint = segs[k]
             old_job = agent_segment_job(checkpoint) if resume else None
             saved_req = checkpoint.get("request")
@@ -2552,6 +2576,7 @@ def agent_start(cfg, b):
            "total": total, "aspect": b.get("aspect", "9:16") if b.get("aspect") != "auto" else "9:16",
            "resolution": b.get("resolution", "720P"), "intensity": b.get("intensity", "off"), "skill": b.get("skill", ""),
            "chain": bool(b.get("chain", True)), "folder": folder, "profile": profile, "attention": b.get("attention"),
+           "sampling": b.get("sampling"),
            "planner": b.get("planner") if b.get("planner") in ("openai", "gemini") else cfg["agent"]["provider"], "log": []}
     with AGENT_LOCK:
         runs = agent_runs()

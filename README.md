@@ -1,7 +1,7 @@
 # MiniMax H3 × ComfyUI on Google Colab：H3 Toybox
 
 > 這是 [dseditor/minimax-h3-colab](https://github.com/dseditor/minimax-h3-colab) 的 fork：
-> - **多種生產模式**：極致畫質、高質量（預設）、官方底模、基礎、高速，名稱後面括號是模型組合。在 ① 勾選要安裝的，網頁上每條任務再選（見下方「生產模式」）。
+> - **生產模式、採樣、注意力、動作強度分開選**：模型有極致畫質、高質量（預設）、官方底模、高速；採樣可選兩段式（快）或全解析度（細）。在 ① 勾選要安裝的模型，網頁上每條任務再選（見下方「生產模式與採樣」）。
 > - 只留一本筆記本 **H3_Toybox**：原本的「數字人」筆記本變成網頁裡的 🗣 數字人模式，「基礎版」筆記本已移除。
 > - **提示詞改寫、生圖、短片規劃全部走 API**（Gemini 或 OpenAI 相容端點），不再下載本地 9B 改寫模型與生圖模型。
 > - 合併了 [shaoyun](https://github.com/shaoyun/minimax-h3-colab) 的 Toybox 簡體介面、UI 改版與 L4 1080P 顯存優化，
@@ -59,28 +59,30 @@
 
 詳細說明在 [`toybox/README.md`](toybox/README.md)。
 
-## 生產模式
+## 生產模式與採樣
 
-在 ① 勾選要安裝哪些模式（只下載勾選的），網頁「生產模式」再為每條任務選用哪一個。沒安裝、或這張顯卡跑不動的模式在網頁上會變灰並寫出原因。
+網頁上每條任務分別選四樣，互不影響：
 
-| 模式（按推測的畫質從高到低） | 模型組合 | 顯卡 | 單獨安裝約 |
+| 選項 | 內容 |
+|---|---|
+| **生產模式**（模型） | 下表四種；在 ① 勾選要安裝的（只下載勾選的），沒安裝或這張卡跑不動的會變灰並寫出原因 |
+| **採樣** | **自動**：1080P 用兩段式，480P／720P 用全解析度。**兩段式（快）**：前 4 步在約 0.6 倍的低解析度跑，用 SelfLift 的潛空間放大器放大後，再在全解析度跑 4 步。**全解析度（細）**：8 步都在目標解析度 |
+| **注意力** | 自動／稀疏（快）／完整（細）；L4 這類小卡固定稀疏 |
+| **動作強度** | 關＝不掛 LoRA；低／中／高＝掛上動作組 LoRA（⚙ 設置裡每個 LoRA 分成「動作／不用」） |
+
+| 模型（按推測的畫質從高到低） | 說明 | 顯卡 | 單獨安裝約 |
 |---|---|---|---|
 | 極致畫質（dmad_pdmd BF16） | TriPRISM dmad_pdmd BF16＋BF16 文字編碼器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
-| 高質量（dmad_pdmd INT8，預設） | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8，預設不掛 LoRA（動作強度可掛動作組）；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
-| 官方底模（Hybrid DMAD-PDMD INT8） | [Hybrid-DMAD-PDMD](https://huggingface.co/OliviaRossi/Minimax-H3-Hybrid-DMAD-PDMD) INT8：官方 MiniMax H3 首尾幀版（前段）＋參考版（後段）分層混合，不摻社區模型，同樣內建 DMAD＋PDMD；預設不掛 LoRA（動作強度可掛動作組）；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 39 GB（大卡 44 GB） |
-| 基礎（PRISM INT8＋SelfLift） | [dseditor](https://github.com/dseditor/minimax-h3-colab) 原版的組合：[PRISM](https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM) INT8＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
-| 高速（FastH3 Omni） | [FastH3 Omni](https://huggingface.co/FastVideo/FastH3-Omni-Comfy)（G4 用 NVFP4，其他卡用 INT8），**只能用於參考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
+| 高質量（dmad_pdmd INT8，預設） | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8：Sulphur-3、10Eros-Max、Singularity V2 三方合併，內建 DMAD＋PDMD 8 步加速與寫實滑桿 | L4 起 | 41 GB（大卡 46 GB） |
+| 官方底模（Hybrid DMAD-PDMD INT8） | [Hybrid-DMAD-PDMD](https://huggingface.co/OliviaRossi/Minimax-H3-Hybrid-DMAD-PDMD) INT8：官方 MiniMax H3 首尾幀版（前段）＋參考版（後段）分層混合，不摻社區模型，同樣內建 DMAD＋PDMD；其他設定和高質量完全一樣，可以一對一比較 | L4 起 | 40 GB（大卡 45 GB） |
+| 高速（FastH3 Omni） | [FastH3 Omni](https://huggingface.co/FastVideo/FastH3-Omni-Comfy)（G4 用 NVFP4，其他卡用 INT8），**只能用於參考生成**；不能兩段式、不掛 LoRA | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
-- 畫質排序是依模型精度與採樣設定推測，還沒有實測對比；最值得比的是高質量和官方底模（產品、物件的還原度可能不同）。原本的「標準（TurboFusion INT8）」已停用：和高質量同一個合併底模、同樣速度，只差內建的加速蒸餾（LightX2V 對 DMAD＋PDMD），實際比較時高質量較好；舊任務、短片記錄和舊筆記本副本裡的「標準」會自動改用高質量。
-- 高質量、極致畫質、高速三種來自 [fxwl/quality-colab](https://github.com/fxwl/minimax-h3-colab/tree/quality-colab)，有幾處不同：
-  - 採樣和 fxwl 一樣用 Euler＋simple、8 步；官方底模也跟著用，和高質量保持只差主模型。（同作者的 PRISM_DMAD_PDMD 建議 Beta57，要換回來只要改 `profiles.py` 裡的 `schedule`。）
-  - 高速在非 Blackwell 卡用 INT8 版，不用 FP8：FP8 在 A100 上是模擬運算，在 L4 上又放不下。
-  - FastH3 Omni 是參考生成（Ref2VA）模型，至少要一張圖片或一段影片，純文字、首尾幀會被擋下。
-  - 高質量在 L4 上保留 INT8 VAE 和稀疏注意力，才放得進 22.5 GiB 顯存。
-- 官方底模和高質量除了主模型，其他設定完全一樣（預設不掛 LoRA、不用語意橋、同樣的 VAE 與稀疏注意力規則），兩者可以一對一比較。動作強度對高速以外的模式都有效。
-- 高質量、官方底模的加速蒸餾已經內建，不再另掛 turbo、pika flex；基礎保留原本的疊法以便對照。
-- 幾種模式共用的文字編碼器（`qwen3vl_32b_minimax_h3_nvfp4_awq`，極致畫質用 bf16）、VAE 只下載一次；檔案清單在 `toybox/profiles.py`，筆記本與網頁用的是同一份。
-- 影像位移 12、聲音位移 3。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。
+- **為什麼這樣分**：實測 G4 上 1080P 15 秒，全解析度約 30 分鐘，兩段式加稀疏約 5 分鐘；社區（Hugging Face 熱門工作流）也多是約 0.9 百萬像素直接出、更大才用潛空間放大。所以兩段式和注意力都做成每條任務可選，跟模型分開。
+- 畫質排序是依模型精度推測，還沒有實測對比；最值得比的是高質量和官方底模（產品、物件的還原度可能不同），以及同一個模型的兩段式和全解析度。
+- 32 GiB 以上的卡用 FP16 VAE、注意力預設完整；L4 保留 INT8 VAE 和稀疏注意力，才放得進 22.5 GiB 顯存。
+- 採樣一律 Euler＋simple、8 步（和 fxwl/quality-colab 一樣），影像位移 12、聲音位移 3。
+- 文字編碼器、VAE、4 個 Toybox LoRA 和兩段式用的潛空間放大器只下載一次；檔案清單在 `toybox/profiles.py`，筆記本與網頁用的是同一份。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。
+- **已停用**：「標準（TurboFusion INT8）」和高質量同一個合併底模、同樣速度，只差內建的加速蒸餾，比較下來高質量較好；「基礎（PRISM INT8＋pika flex＋turbo_v4＋語意橋＋SelfLift）」的兩段式現在任何模型都能選，舊的 LoRA 組合拿掉了。舊任務、短片記錄和舊筆記本副本裡的這兩個都會自動改用高質量。
 
 ## 踩過的坑（筆記本裡已處理）
 
@@ -99,7 +101,7 @@
 python tools/build_notebooks.py
 ```
 
-- `toybox/profiles.py`：五種生產模式的模型、下載清單與改圖規則（伺服器和筆記本共用）
-- `toybox/WF.json`：一般影片（全解析度單次採樣，Euler＋simple 8 步）的工作流範本；`toybox/WF_classic.json`：基礎（SelfLift）範本
+- `toybox/profiles.py`：四種模型、下載清單與改圖規則（換模型、注意力、兩段式、LoRA；伺服器和筆記本共用）
+- `toybox/WF.json`：一般影片的工作流範本（SamplerCustom＋BasicScheduler simple 8 步；兩段式時 `profiles.apply()` 把採樣器換成 SelfLiftH3Sampler）
 - `toybox/DH.json`：🗣 數字人的工作流範本（原數字人筆記本的單次採樣流程）
 - `toybox/tests/`：`python -m unittest discover -s toybox/tests`

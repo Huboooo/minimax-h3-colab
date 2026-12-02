@@ -26,13 +26,14 @@ const OTHER_TOPS = new Set(["image", "agent"]);
 const PICTURES_ONLY = new Set(["image", "agent", "dh"]);
 const usesTray = mode => mode === "ref" || PICTURES_ONLY.has(mode);
 const SEGMENTS = [["#aspectSeg", "aspect"], ["#resSeg", "resolution"], ["#intensitySeg", "intensity"], ["#imgSizeSeg", "imageSize"],
-                  ["#attnSeg", "attention"]];
+                  ["#attnSeg", "attention"], ["#sampleSeg", "sampling"]];
 
 const state = {
   library: [], folders: [], folder: null, tray: [], libKind: "all", mode: "ref", first: null, last: null,
   aspect: "auto", resolution: "720P", intensity: "off", imageSize: "2K", top: "video", videoMode: "ref",
   profile: localStorage.getItem("h3t.profile") || "",
   attention: localStorage.getItem("h3t.attention") || "auto",  // 注意力: auto / sparse / dense
+  sampling: localStorage.getItem("h3t.sampling") || "auto",  // 采样: auto / two_stage / full
   config: null, rewriteSig: null, busy: false, jobs: [], seenStatus: {}, videoTab: {}, cheer: new Set(),
 };
 const timers = {};
@@ -432,7 +433,7 @@ function requestBody() {
     first_id: state.mode === "frames" ? state.first : null, last_id: state.mode === "frames" ? state.last : null,
     seconds: +$("#seconds").value, aspect: state.aspect, resolution: state.resolution, intensity: state.intensity,
     skill: $("#skill").value, seed: $("#seed").value === "" ? null : +$("#seed").value, profile: state.profile,
-    attention: state.attention,
+    attention: state.attention, sampling: state.sampling,
   };
 }
 // what the rewritten prompt depends on: when it changes, generating rewrites again
@@ -585,6 +586,7 @@ function renderJobs() {
         <span>${j.width ? `${j.width}×${j.height}` : `${j.aspect} ${j.resolution}`}</span>
         ${j.profile ? `<span>${esc(profileLabel(j.profile))}</span>` : ""}
         ${j.attention ? `<span>${j.attention === "sparse" ? "稀疏注意力" : "完整注意力"}</span>` : ""}
+        ${j.sampling ? `<span>${j.sampling === "two_stage" ? "两段式" : "全分辨率"}</span>` : ""}
         ${j.requeued ? `<span class="took" title="ComfyUI 重启后自动重新排队">↻ 重新排队${j.requeued > 1 ? ` ×${j.requeued}` : ""}</span>` : ""}
         ${j.mode === "image" ? `<span>${(j.refs || []).length} 张参考</span>${j.model ? `<span>${esc(j.model)}</span>` : ""}` :
           `<span>${j.seconds}s</span><span>${INTENSITY[j.intensity] || j.intensity}</span>${skill ? `<span>${esc(skill)}</span>` : ""}`}
@@ -641,6 +643,8 @@ function reuseJob(job) {
     const mode = profileById(job.profile);
     state.attention = mode && (job.attention === "sparse") === mode.sparse ? "auto" : job.attention;
   }
+  // the sampling that ran: 自动 when it is what 自动 picks at that resolution, else the forced choice
+  if (job.sampling) state.sampling = (job.sampling === "two_stage") === (job.resolution === "1080P") ? "auto" : job.sampling;
   syncSegs();
   syncProfile();
   renderTray(); renderSlots(); renderLibrary();
@@ -687,7 +691,7 @@ async function startAgent() {
   await api("api/agent/start", {
     instruction: prompt, images, total: +$("#agentSeconds").value, aspect: state.aspect,
     resolution: state.resolution, intensity: state.intensity, planner: state.config.config.agent.provider,
-    profile: state.profile, attention: state.attention,
+    profile: state.profile, attention: state.attention, sampling: state.sampling,
   });
   toast("开始规划短片 🤖");
   loadRuns();
@@ -769,7 +773,7 @@ async function loadConfig() {
 // 生产模式: what the server says is installed and fits this card; FastH3 needs a reference (no 纯文字 / 首尾帧)
 const profileById = id => (state.config?.profiles || []).find(p => p.id === id);
 // retired modes still named on old job cards (their jobs now run in the mode that replaced them)
-const RETIRED_MODES = { turbofusion: "标准（TurboFusion INT8，已停用）" };
+const RETIRED_MODES = { turbofusion: "标准（TurboFusion INT8，已停用）", classic: "基础（PRISM＋SelfLift，已停用）" };
 const profileLabel = id => profileById(id)?.label || RETIRED_MODES[id] || id;
 
 function syncProfile() {
@@ -785,13 +789,24 @@ function syncProfile() {
   $("#profileSel").value = state.profile;
   const cur = profileById(state.profile);
   $("#profileHint").textContent = cur ? cur.desc : "还没有能用的生产模式：在笔记本 ① 勾选并安装";
-  // bare modes skip the 文戏 LoRA; 动作强度 still hangs the 动作 group on them (关 = no LoRA at all).
-  // 高速 (pruned FastH3) takes no LoRA at all.
+  // 动作强度 hangs the 动作 LoRA group (关 = no LoRA); 高速 (pruned FastH3) takes none
   const noIntensity = !!cur && cur.intensity === false;
   $("#intensitySeg").classList.toggle("disabled", noIntensity);
-  $("#intensityNote").hidden = !cur || cur.loras;
-  $("#intensityNote").textContent = noIntensity ? "这个模式不挂 LoRA" : "这个模式只挂动作组 LoRA，关＝不挂";
+  $("#intensityNote").hidden = !noIntensity;
   syncAttention(cur);
+  syncSampling(cur);
+}
+
+// 采样: 自动 = two stages at 1080P, one full-resolution pass below; 两段式 needs SelfLift and its upscaler
+function syncSampling(cur) {
+  const ok = !!cur?.two_stage;
+  const two = $('#sampleSeg [data-v="two_stage"]');
+  two.disabled = !ok;
+  two.title = ok ? "" : cur?.two_stage_reason || "";
+  if (!ok && state.sampling === "two_stage") state.sampling = "auto";
+  const now = ok && (state.sampling === "two_stage" || (state.sampling === "auto" && state.resolution === "1080P"));
+  $("#sampleNote").textContent = !cur ? "" : !ok ? `（${cur.two_stage_reason}）` : `（这次＝${now ? "两段式" : "全分辨率"}）`;
+  syncSegs();
 }
 
 // 注意力: 自动 follows the mode's default on this card; a small card (L4) always samples block-sparse
@@ -889,7 +904,7 @@ function openSettings() {
   $("#cfgAgentMaxTokens").value = c.agent.max_tokens;
   $("#cfgLoras").innerHTML = lora_nodes.map(l => `
     <div class="lora-row"><span class="lname" title="${esc(l.name)}">${esc(l.name)} <span class="hint">×${(+l.strength).toFixed(2)}</span></span>
-      <select data-lora="${l.id}"><option value="drama">文戏（常驻）</option><option value="action" ${c.loras.action.includes(l.id) ? "selected" : ""}>动作</option></select></div>`).join("");
+      <select data-lora="${l.id}"><option value="off">不用</option><option value="action" ${c.loras.action.includes(l.id) ? "selected" : ""}>动作</option></select></div>`).join("");
   $("#settings").showModal();
 }
 
@@ -934,8 +949,7 @@ async function saveSettings() {
                 top_p: +$("#cfgTopP").value, image_side: +$("#cfgSide").value },
     image: sectionForm("image"),
     agent: { ...sectionForm("agent"), stream: $("#cfgAgentStream").checked, max_tokens: $("#cfgAgentMaxTokens").valueAsNumber },
-    loras: { drama: sel.filter(s => s.value === "drama").map(s => s.dataset.lora),
-             action: sel.filter(s => s.value === "action").map(s => s.dataset.lora) },
+    loras: { action: sel.filter(s => s.value === "action").map(s => s.dataset.lora) },
   });
   await loadConfig();
   toast("设置已保存");
@@ -1074,8 +1088,9 @@ function bindEditor() {
     $(id).addEventListener("click", e => {
       if (!e.target.dataset.v || e.target.disabled) return;
       state[key] = e.target.dataset.v;
-      if (key === "attention") localStorage.setItem("h3t.attention", state.attention);
+      if (key === "attention" || key === "sampling") localStorage.setItem(`h3t.${key}`, state[key]);
       syncSegs();
+      if (key === "resolution" || key === "sampling") syncSampling(profileById(state.profile));
     });
   $("#seconds").addEventListener("input", e => { $("#secondsVal").textContent = e.target.value; markStale(); });
   $("#skill").addEventListener("change", markStale);

@@ -47,7 +47,7 @@
   },
   "192": {
     "inputs": {
-      "unet_name": "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors",
+      "unet_name": "Sulphur3_10ErosMax_SingularityV2_TriPRISM_dmad_pdmd_realism_int8_convrot.safetensors",
       "weight_dtype": "default"
     },
     "class_type": "UNETLoader",
@@ -378,7 +378,7 @@
         0
       ],
       "positive": [
-        "402",
+        "265",
         0
       ],
       "negative": [
@@ -435,41 +435,6 @@
       "title": "MiniMax H3 Chunk FeedForward",
       "cnr_id": "comfyui-kjnodes",
       "ver": "d7641533d6634eb05f8570c980fce8fc8528dc7b"
-    }
-  },
-  "402": {
-    "inputs": {
-      "conditioning": [
-        "265",
-        0
-      ],
-      "semantic_bridge": [
-        "403",
-        0
-      ]
-    },
-    "class_type": "MiniMaxH3SemanticBridgeApplyT8",
-    "_meta": {
-      "title": "H3 Semantic Bridge / 应用条件 (T8 EXP)",
-      "cnr_id": "minimax-h3-audio-t8",
-      "ver": "2ccd8eb0a4160eef12f00e30b5aefda42d8be577"
-    }
-  },
-  "403": {
-    "inputs": {
-      "model_name": "t8_compat/BUNNY_H3_ActionLogic_Bridge_V1_T8_Compat.safetensors",
-      "enabled": true,
-      "alpha": 0.1,
-      "magnitude_match": "per_token",
-      "token_scope": "all_tokens",
-      "device": "auto",
-      "chunk_tokens": 256
-    },
-    "class_type": "MiniMaxH3SemanticBridgeConfigT8",
-    "_meta": {
-      "title": "H3 Semantic Bridge / 模型与设置 (T8 EXP)",
-      "cnr_id": "minimax-h3-audio-t8",
-      "ver": "2ccd8eb0a4160eef12f00e30b5aefda42d8be577"
     }
   }
 }

@@ -4,13 +4,13 @@
 
 - `server.py`：單檔、只用標準庫＋PIL＋av 的 HTTP 伺服器，驅動 ComfyUI，也呼叫改寫、生圖、規劃的 API
 - `static/`：網頁（`index.html`、`app.js`、`style.css`）
-- `profiles.py`：五種生產模式（見下方「🎛 生產模式」），筆記本也 import 它來決定下載清單
-- `WF.json`：一般影片工作流範本（全解析度單次採樣：SamplerCustom＋BasicScheduler simple 8 步）；`WF_classic.json`：基礎模式範本（SelfLift）；`DH.json`：🗣 數字人工作流範本（KSampler）
+- `profiles.py`：四種模型與改圖規則（見下方「🎛 生產模式與採樣」），筆記本也 import 它來決定下載清單
+- `WF.json`：一般影片工作流範本（SamplerCustom＋BasicScheduler simple 8 步；兩段式時換成 SelfLiftH3Sampler）；`DH.json`：🗣 數字人工作流範本（KSampler）
 - `directional_skills/`：內建導演 Skill（產品廣告）；`tests/`：`python -m unittest discover -s toybox/tests`
 
 ## Colab
 
-只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、節點組（勾了基礎才裝 SelfLift）、T8 導演 Skill 與這個 repo → 下載勾選的生產模式（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
+只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、節點組（H3 Motion Context、SelfLift）、T8 導演 Skill 與這個 repo → 下載勾選的模型（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
 
 - **重跑 ① 就是更新程式並重啟**：`git pull` 這個 repo 與各節點組，已裝的套件、已下載的模型會跳過。
 - **②** 只重開網頁連結；**③（可選）** cloudflare 網址（沒有密碼，不要公開分享）；**🔍** 看紀錄。
@@ -44,7 +44,7 @@
 素材盤裡的影片可以勾「延伸」，這時它不是參考影片，而是要被接下去的原片：
 
 1. ffmpeg 把原片最後 3 秒轉成 24fps、生成尺寸（`h3t_tail_*.mp4`）
-2. `MiniMaxH3MotionContext`（NikoDemon80/ComfyUI-H3-Motion-Context）把尾巴 22 格釘進新片段開頭（氣鎖），接在語意橋之後、採樣器之前
+2. `MiniMaxH3MotionContext`（NikoDemon80/ComfyUI-H3-Motion-Context）把尾巴 22 格釘進新片段開頭（氣鎖），接在條件之後、採樣器之前
 3. 原片最後一格同時當成一張參考圖，告訴改寫模型「從這一格接下去」
 4. 解碼後 `MiniMaxH3MotionContextTrim` 剪掉那 22 格，再用 ffmpeg 把原片接上新片段 → `outputs/<job>_full.mp4`
 
@@ -61,7 +61,7 @@
 - 階段：排隊 → 準備 → 採樣 → 解碼存檔 →（延伸）接回原片
 - 預估：採樣時用「已跑完的步」的中位數秒數外推；還沒開始採樣時用 `stats.json` 裡的每步秒數
 - 每次跑完把各階段時間（依像素×幀數正規化）以移動平均寫進 `stats.json`，越用越準；採樣時間**按顯卡分開存**（`gpus.<顯卡名>`），雲端硬碟同一個資料夾在 L4、A100、G4 之間換著用也不會互相拖累。舊版存在最外層的時間不知道是哪張卡量的，只在認不出顯卡時才用
-- 原版（SelfLift）的低清步和高清步分開學（`low_<模式>`、`step_<模式>`），切換那一步含潛空間放大，兩邊都不算
+- 兩段式（SelfLift）的低清步和高清步分開學（`low_<計時鍵>`、`step_<計時鍵>`），切換那一步含潛空間放大，兩邊都不算
 - 完成的任務卡顯示 **⏱ 用時**：ComfyUI 實際跑的時間（不含排隊；延伸影片不含接回原片），生圖是 API 呼叫的時間
 
 ## ⚙ 设置
@@ -110,18 +110,20 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 - 規則只影響提示詞，不會自動改畫幅或採樣步數。未開啟改寫時，普通影片生成不套用導演規則。目前短片 Agent 也不傳送此選項。
 - 規則在 `directional_skills/product_ad/SKILL.md`。伺服器合併內建 Skill 與 `skills_dir`（T8 的導演目錄）；同名時優先使用內建版本。改規則後重跑 ① 更新，再按「改寫預覽」。
 
-## 🎛 生產模式
+## 🎛 生產模式與採樣
 
-模式定義都在 `profiles.py` 的 `PROFILES`：主模型、文字編碼器、影片 VAE、LoRA、稀疏注意力、語意橋、排程、步數、顯存門檻。`ORDER` 按推測的畫質從高到低排：極致畫質（dmad_pdmd BF16）、高質量（dmad_pdmd INT8）、官方底模（Hybrid DMAD-PDMD INT8）、基礎（PRISM INT8＋SelfLift）、高速（FastH3 Omni）；預設是高質量（`DEFAULT`），沒裝時才選排最前面的可用模式。停用的模式記在 `LEGACY`（`turbofusion` → `balanced`）：`PROFILES[...]`、`spec()` 與送件時的 `resolve()` 都會把舊 id 換成接替的模式，所以舊任務重新排隊、短片 Agent 續跑、還有舊筆記本副本的 ① 都照常運作。
+每條任務分別選四樣（網頁上的四個選項），互不影響：**模型**（`profiles.PROFILES`）、**採樣**（兩段式或全解析度）、**注意力**（稀疏或完整）、**動作強度**（動作組 LoRA）。
 
-- **可用性**：`profile_list()` 用 ① 寫進 `config.json` 的 `gpu`（名稱、compute capability、顯存、記憶體）判斷跑不跑得動，再看 `ComfyUI/models` 裡檔案在不在、需要的節點（基礎的 `SelfLiftH3Sampler`）有沒有裝。網頁拿到每個模式的 `available` 與 `reason`。
-- **改圖**：`build_generate()` 照模式選範本（基礎用 `WF_classic.json`，其他用 `WF.json`），把請求的節點（參考素材、延伸的氣鎖、動作 LoRA）接好後，最後呼叫 `profiles.apply()`。它依**節點類型**改：換 UNETLoader、CLIPLoader、影片 VAELoader 的檔名；不掛 LoRA 的模式旁路文戲組，只留下動作組（`keep_loras`，動作強度「關」時動作組早已被旁路，所以等於不掛）；關稀疏注意力時旁路 BlockSparseAttention 與 ModelAttentionBackend；不用語意橋時旁路 Apply、刪掉 Config；beta57 換成 BetaSamplingScheduler（alpha 0.5、beta 0.7），simple 換成 BasicScheduler；基礎的 SelfLift 設成 8 步、低清 4 步。種子由 `profiles.set_seed()` 寫進 SamplerCustom、SelfLift 或 KSampler。
-- **顯存**：低於 32 GiB（L4 是 22.5）時一律用 INT8 影片 VAE 並保留稀疏注意力，所以高質量在 L4 上也能跑；32 GiB 以上的卡才照 fxwl 用 FP16 VAE、關稀疏注意力。官方底模除了主模型，設定和高質量完全一樣（不掛 LoRA、不用語意橋），方便一對一比較；只有基礎掛文戲 LoRA；動作強度對所有模式都有效（低／中／高掛上動作組，強度乘 0.6／1.0／1.3），這些 LoRA 每種模式安裝時都會下載，沒下載就拒絕送件並提示重跑 ①。
-- **注意力（網頁上每個任務可選）**：自動＝照上面的規則；「稀疏（快）」在大卡上也保留 BlockSparseAttention，實測 G4 上 1080P 15 秒全解析度模式約 30 分鐘、基礎（稀疏）約 5 分鐘，差距主要來自注意力；「完整（細）」在小卡上不能選（顯存不夠，固定稀疏）。任務記下 `attention`，換過注意力的任務每步時間另外記成 `step_<模式>+sparse`／`+dense`，不和預設混在一起。
-- **只能參考生成**：高速（FastH3 Omni）是 Ref2VA 模型，純文字、首尾幀或沒有參考素材時，伺服器直接擋下並說明；網頁也把它在這些模式下變灰。短片 Agent 沒有參考圖時不能用它。
-- **🗣 數字人**：`DH.json` 同樣經過 `profiles.apply(kind="dh")`，換模型、按模式關稀疏注意力；基礎用 res_multistep 6 步（原數字人筆記本的設定），其他模式 Euler 8 步。
-- **紀錄**：任務記下 `profile`，任務卡顯示模式名稱，「加載參數」會選回它；短片 Agent 的 run 記下模式，每一段都沿用。每種模式各自學每步秒數（`stats.json` 的 `step_<模式>`）。
-- 採樣：高質量、官方底模、極致畫質、高速都照 fxwl 與 FastH3 驗證用的 Euler＋simple、8 步。`apply()` 也支援 `schedule: "beta57"`（BetaSamplingScheduler，alpha 0.5、beta 0.7，等於 RES4LYF 的 beta57）：位移 12、8 步時 simple 的最後一步從 sigma 0.63 直接降到 0，beta57 從 0.24，低噪聲段步數較多；同作者的 PRISM_DMAD_PDMD 建議它，想比較時改 `PROFILES` 就好。
+- **模型**：`ORDER` 按推測的畫質從高到低排：極致畫質（dmad_pdmd BF16）、高質量（dmad_pdmd INT8，`DEFAULT`）、官方底模（Hybrid DMAD-PDMD INT8）、高速（FastH3 Omni）。每個模型只記主模型、文字編碼器、影片 VAE、顯存門檻，以及能不能掛 LoRA（`action_loras`）、能不能兩段式（`two_stage_ok`）；共用的 Euler＋simple 8 步、數字人的 Euler 8 步由迴圈補上。
+- **停用的 id**：`LEGACY = {"turbofusion": "balanced", "classic": "balanced"}`。`PROFILES[...]`、`spec()`、送件時的 `resolve()` 都把舊 id 換成高質量，所以舊任務重新排隊、短片 Agent 續跑、舊筆記本副本的 ① 都照常運作；網頁的 `RETIRED_MODES` 讓舊任務卡照樣顯示名稱。
+- **採樣**：`server.sampling_choice()` 決定：「自動」在 1080P 用兩段式、480P／720P 用全解析度；「兩段式」在模型不支援或沒裝好時直接拒絕並說明原因；「全解析度」照舊。兩段式時 `profiles.apply(two_stage=True)` 把模板裡的 SamplerCustom 換成 **SelfLiftH3Sampler**（同樣的連線，另接影片 VAE；前 `LOW_STEPS`＝4 步在 0.6 倍低解析度跑，用 `UPSCALER` 潛空間放大後再跑 4 步；參數在 `SELFLIFT`，是原本基礎模式的設定）。可用性看 `two_stage_problem()`：要有 SelfLift 節點和放大器檔案。
+- **注意力**：自動＝小卡（低於 32 GiB，L4 是 22.5）固定稀疏並用 INT8 影片 VAE，大卡用 FP16 VAE、完整注意力；「稀疏（快）」在大卡上也保留 BlockSparseAttention（tau 1.3、前 20% 步完整、條件與音訊列保持完整計算）。實測 G4 上 1080P 15 秒，全解析度完整注意力約 30 分鐘；720P 15 秒稀疏約 3 分鐘。
+- **動作強度**：`DEFAULT_CONFIG["loras"]["action"]` 是動作組（⚙ 設置裡每個 LoRA 分成「動作／不用」，舊設定的「文戲」組讀入時丟掉）。`build_generate()` 先按強度縮放（低／中／高 ×0.6／1.0／1.3）或旁路動作組，再由 `apply(keep_loras=...)` 旁路其他所有 LoRA。高速不掛任何 LoRA。缺 LoRA 檔案時 `check_loras()` 拒絕送件並提示重跑 ①。
+- **改圖順序**：`build_generate()` 讀唯一的範本 `WF.json`，接好參考素材、延伸的氣鎖、存檔節點與動作強度，最後呼叫 `profiles.apply()`：換 UNETLoader、CLIPLoader、影片 VAELoader 的檔名 → 旁路不用的 LoRA → 關稀疏時旁路 BlockSparseAttention 與 ModelAttentionBackend → 換排程（simple，或 `schedule: "beta57"` 時的 BetaSamplingScheduler alpha 0.5、beta 0.7）→ 兩段式時換採樣器。種子由 `profiles.set_seed()` 寫進 SamplerCustom、SelfLift 或 KSampler。
+- **紀錄與計時**：任務記下 `profile`、`attention`、`sampling`、`low_steps` 與 `timing`；每步秒數按 `timing` 分開學（例如 `step_balanced`、`step_balanced+2pass`、`low_balanced+2pass`、`step_balanced+sparse`），不同組合不會混在一起。舊的基礎任務沒有 `low_steps`，計時時當成 4。
+- **可用性**：`profile_list()` 用 ① 寫進 `config.json` 的 `gpu` 判斷顯存夠不夠，再看 `ComfyUI/models` 裡的必要檔案；網頁拿到每個模型的 `available`、`reason`、`intensity`、`two_stage`、`two_stage_reason`、`sparse`、`sparse_locked`。
+- **只能參考生成**：高速（FastH3 Omni）是 Ref2VA 模型，純文字、首尾幀或沒有參考素材時，伺服器直接擋下並說明；網頁也把它在這些模式下變灰，並鎖住兩段式。
+- **🗣 數字人**：`DH.json` 同樣經過 `profiles.apply(kind="dh")`，換模型、按注意力設定；一律單次 KSampler，不受「採樣」影響。
 
 ## 📁 素材庫資料夾
 

@@ -11,7 +11,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = {"DEFAULT_CONFIG", "N_COND", "N_SAMPLER", "N_SCHED", "N_BRIDGE", "N_CHUNK", "N_VAE", "N_AVAE",
+NAMES = {"DEFAULT_CONFIG", "TEMPLATE_PATH", "N_COND", "N_SAMPLER", "N_SCHED", "N_CHUNK", "N_VAE", "N_AVAE",
          "N_CLIP", "N_SECONDS", "N_DECODE", "N_ADECODE", "N_PREVIEW", "PREVIEW_ONLY", "FPS",
          "DEFAULT_STATS", "REF_WORK", "STATS_SHARED", "LOW_RATIO"}
 FUNCTIONS = {"pick_seed", "build_generate", "load_stats", "update_stats", "work_of", "scales", "median", "estimate",
@@ -82,16 +82,16 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(self.build()[0], self.build(fast=True)[0])
 
     def test_standard_mode_hangs_only_action_loras(self):
-        # 高质量 (the default) runs without the 文戏 LoRA: its DMAD+PDMD distillation is baked in, so it needs
+        # 高质量 (the default) hangs no LoRA of its own: its DMAD+PDMD distillation is baked in, so it needs
         # neither turbo nor pika flex. 动作强度 关 leaves it bare; 低/中/高 hang the 动作 group only.
         wf, _ = self.build(intensity="off")
         self.assertNotIn("LoraLoaderModelOnly", [n["class_type"] for n in wf.values()])
         self.assertEqual(wf["331"]["inputs"]["model"], ["192", 0])  # small card: UNet → attention → sparse → shift
         wf, _ = self.build(intensity="high")
         self.assertEqual(sorted(k for k, n in wf.items() if n["class_type"] == "LoraLoaderModelOnly"), ["342", "343", "344"])
-        self.assertEqual(wf["342"]["inputs"]["model"], ["192", 0])  # 文戏 (400) bypassed: UNet → Combat → …
+        self.assertEqual(wf["342"]["inputs"]["model"], ["192", 0])  # Mystic (400, 不用) bypassed: UNet → Combat → …
         self.assertEqual(dangling(wf), [])
-        self.assertEqual(scope["DEFAULT_CONFIG"]["loras"]["drama"], ["400"])  # still used by 原版
+        self.assertNotIn("drama", scope["DEFAULT_CONFIG"]["loras"])  # the 文戏 group went with 基础
         self.assertNotIn("steps", scope["DEFAULT_CONFIG"])
 
     def test_extension_rewires_positive(self):
@@ -139,6 +139,10 @@ class TimingTest(unittest.TestCase):
         self.assertAlmostEqual(eta, stats["pre"] + 4 * step * scope["LOW_RATIO"] + 4 * step + stats["post"], places=3)
         # 🗣 数字人 samples one pass even in classic mode
         self.assertEqual(scope["low_steps"](dict(job, mode="dh")), 0)
+        # jobs record their low steps; a 基础 job from before that has none still counts 4, any other 0
+        self.assertEqual(scope["low_steps"](dict(self.JOB, profile="balanced", low_steps=4)), 4)
+        self.assertEqual(scope["low_steps"](dict(self.JOB, profile="balanced")), 0)
+        self.assertEqual(scope["low_steps"](dict(self.JOB, profile="classic")), 4)
 
     def test_overridden_attention_is_timed_apart(self):
         stats = dict(scope["DEFAULT_STATS"], step_hybrid=40.0, **{"step_hybrid+sparse": 6.0})
