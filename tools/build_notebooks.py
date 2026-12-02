@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""產生 Colab 筆記本 H3_Toybox.ipynb（在 repo 根目錄執行：python tools/build_notebooks.py）
-筆記本是產物，要改請改這支再重新產生。"""
+"""生成 Colab 笔记本 H3_Toybox.ipynb（在 repo 根目录运行：python tools/build_notebooks.py）
+笔记本是产物，要改请改这个脚本再重新生成。"""
 import json, io, os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -15,53 +15,53 @@ def code(s):
     return {'cell_type': 'code', 'metadata': {'cellView': 'form'}, 'execution_count': None, 'outputs': [], 'source': s}
 
 
-# ComfyUI 只當背景引擎、不開它的介面；瀏覽器只開 toybox/ 這個前端（Colab 內建代理）。
+# ComfyUI 只当背景引擎、不开它的界面；浏览器只开 toybox/ 这个前端（Colab 内置代理）。
 TOYBOX = [
-    md("""# H3 Toybox｜Colab 版 MiniMax H3 影片生成 🧸
+    md("""# H3 Toybox｜Colab 版 MiniMax H3 视频生成 🧸
 
-在 Colab 的 L4 上跑 MiniMax H3：所有操作都在 H3 Toybox 網頁裡，ComfyUI 只在背景當引擎。
+在 Colab 的 L4 上跑 MiniMax H3：所有操作都在 H3 Toybox 网页里，ComfyUI 只在背景当引擎。
 
-## 開始
-1. **選 GPU**：執行階段 → 變更執行階段類型 → **L4**（A100 也行但很耗點數；T4 跑不動）
-2. **HF 權杖（建議）**：左側欄「🔑 密鑰」新增 `HF_TOKEN`（**唯讀**權杖）並開啟「筆記本存取權」，下載比較不會被限速
-3. **跑 ①**：檢查 GPU → 掛雲端硬碟 → 安裝 → 下載模型（約 38 GB，只有第一次）→ 啟動 → 出現網頁連結
-4. **在網頁 ⚙ 设置填 API 密鑰**：改寫、生圖、短片 Agent 用 Gemini 或 OpenAI 相容接口；Gemini 可以填中轉站地址，生圖和規劃沒填密鑰時沿用改寫的
+## 开始
+1. **选 GPU**：代码执行程序 → 更改运行时类型 → **L4**（A100 也行但很耗计算单元；T4 跑不动）
+2. **HF 令牌（建议）**：左侧栏「🔑 密钥」添加 `HF_TOKEN`（**只读**令牌），并打开「笔记本访问权限」，下载不容易被限速
+3. **跑 ①**：检查 GPU → 挂云端硬盘 → 安装 → 下载模型（约 38 GB，只有第一次需要）→ 启动 → 出现网页链接
+4. **在网页 ⚙ 设置填 API 密钥**：改写、生图、短片 Agent 用 Gemini 或 OpenAI 兼容接口；Gemini 可以填中转站地址，生图和规划没填密钥时沿用改写的
 
-| 格 | 什麼時候跑 |
+| 单元格 | 什么时候跑 |
 |---|---|
-| ① 一鍵部署 | 每次開機；**重跑就是更新程式並重啟**，已裝、已下載的會跳過 |
-| ② 重新打開網頁 | 連結失效或分頁關掉時 |
-| ③ cloudflare 網址（可選） | 瀏覽器登入的 Google 帳號和 Colab 不同時 |
-| 🔍 看紀錄 | 出問題時 |
+| ① 一键部署 | 每次开机；**重跑就是更新程序并重启**，已装、已下载的会跳过 |
+| ② 重新打开网页 | 链接失效或标签页关掉时 |
+| ③ cloudflare 网址（可选） | 浏览器登录的 Google 账号和 Colab 不同时 |
+| 🔍 看记录 | 出问题时 |
 
-## 網頁功能
-| 功能 | 說明 |
+## 网页功能
+| 功能 | 说明 |
 |---|---|
-| 🧸 參考生成 | 最多 9 張圖、3 段影片、3 段聲音當參考，提示詞用 `@图片1` 指名 |
-| 🎞 首尾幀 | 只給首幀、只給尾幀，或兩張都給 |
-| ✏️ 純文字 | 只靠一段描述 |
-| 🗣 數字人 | 一張人物照＋台詞 → 會說話的影片，照片比例就是影片比例 |
-| 🧵 延伸影片 | 參考影片勾「延伸」，從它的最後一格接下去，並自動接回原片 |
-| 🖼 圖片 | 文生圖，或拿最多 9 張圖編輯；按「🎬 變成影片」當首幀 |
-| 🤖 短片 Agent | 一句話規劃成多段短片；可以中斷後繼續，做好後用一句話修改 |
-| ✨ 提示詞改寫 | 把中文描述擴寫成 H3 規格的英文提示詞，可選導演 Skill |
-| 📁 素材庫 | 圖片、影片、聲音拖進資料夾整理 |
+| 🧸 参考生成 | 最多 9 张图、3 段视频、3 段声音当参考，提示词用 `@图片1` 指名 |
+| 🎞 首尾帧 | 只给首帧、只给尾帧，或两张都给 |
+| ✏️ 纯文字 | 只靠一段描述 |
+| 🗣 数字人 | 一张人物照＋台词 → 会说话的视频，照片比例就是视频比例 |
+| 🧵 延伸视频 | 参考视频勾「延伸」，从它的最后一帧接下去，并自动接回原片 |
+| 🖼 图片 | 文生图，或拿最多 9 张图编辑；按「🎬 变成视频」当首帧 |
+| 🤖 短片 Agent | 一句话规划成多段短片；可以中断后继续，做好后用一句话修改 |
+| ✨ 提示词改写 | 把中文描述扩写成 H3 规格的英文提示词，可选导演 Skill |
+| 📁 素材库 | 图片、视频、声音拖进文件夹整理 |
 
 ## 模型
-- 主模型 `Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，已融合 LightX2V Turbo-Fusion）＋官方 Qwen3-VL 文字編碼器與 VAE
-- 影片一律全解析度 8 步：Euler＋beta57，影像位移 12、聲音位移 3
-- 其他 LoRA 與語意橋鏡像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁）；授權依照各來源模型
+- 主模型 `Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，已融合 LightX2V Turbo-Fusion）＋官方 Qwen3-VL 文本编码器与 VAE
+- 视频一律全分辨率 8 步：Euler＋beta57，视频位移 12、音频位移 3
+- 其他 LoRA 与语义桥镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
 
 最新版：<https://github.com/Huboooo/minimax-h3-colab>"""),
-    code("""#@title ① 一鍵部署（可以重跑：已裝、已下載的會跳過，程式會更新，ComfyUI 與 H3 Toybox 會重啟）
-#@markdown **作品存到雲端硬碟**「我的雲端硬碟/H3Toybox」：素材庫、資料夾、影片、生成紀錄，斷線重開後再跑 ① 都還在。
+    code("""#@title ① 一键部署（可以重跑：已装、已下载的会跳过，程序会更新，ComfyUI 与 H3 Toybox 会重启）
+#@markdown **作品存到云端硬盘**「我的云端硬盘/H3Toybox」：素材库、文件夹、视频、生成记录，断线重开后再跑 ① 都还在。
 SAVE_TO_DRIVE = True  #@param {type:"boolean"}
-#@markdown **API 金鑰也存到雲端硬碟**（下次不用重貼；但雲端硬碟裡會有一份金鑰檔）
+#@markdown **API 密钥也存到云端硬盘**（下次不用重贴；但云端硬盘里会有一份密钥文件）
 SAVE_API_KEYS = False  #@param {type:"boolean"}
 import importlib, json, os, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 
-LOG = Path('/content/h3_setup.log')  # 安裝細節都寫這裡，畫面只印階段
+LOG = Path('/content/h3_setup.log')  # 安装细节都写这里，画面只打印阶段
 T0 = time.time()
 
 
@@ -75,7 +75,7 @@ def run(*cmd, check=True, **kw):
         r = subprocess.run([str(c) for c in cmd], stdout=log, stderr=subprocess.STDOUT, **kw)
     if check and r.returncode:
         print(LOG.read_text(encoding='utf-8', errors='ignore')[-3000:])
-        raise RuntimeError(f'失敗：{" ".join(map(str, cmd))}（完整紀錄：{LOG}）')
+        raise RuntimeError(f'失败：{" ".join(map(str, cmd))}（完整记录：{LOG}）')
     return r
 
 
@@ -93,30 +93,30 @@ def wait_http(url, name, log, tries):
         except Exception:
             time.sleep(2)
     print(open(log, encoding='utf-8', errors='ignore').read()[-3000:])
-    raise RuntimeError(f'{name} 沒有啟動成功，看上面的紀錄（完整紀錄：{log}）')
+    raise RuntimeError(f'{name} 没有启动成功，看上面的记录（完整记录：{log}）')
 
 
 COMFY = Path('/content/ComfyUI')
-REPO = Path('/content/minimax-h3-colab-fork')  # fork 專用目錄，不沿用舊執行階段的上游 checkout
+REPO = Path('/content/minimax-h3-colab-fork')  # fork 专用目录，不沿用旧运行时的上游 checkout
 APP = REPO / 'toybox'
 UNET = 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors'
 
-# ---- 1/5 檢查（不符就停下，什麼都不裝）
+# ---- 1/5 检查（不符就停下，什么都不装）
 q = subprocess.run(['nvidia-smi', '--query-gpu=name,compute_cap,driver_version,memory.total', '--format=csv,noheader'],
                    capture_output=True, text=True)
 if q.returncode or not q.stdout.strip():
-    raise RuntimeError('沒有 GPU：請到「執行階段 → 變更執行階段類型」選 L4 GPU，再重跑 ①')
+    raise RuntimeError('没有 GPU：请到「代码执行程序 → 更改运行时类型」选 L4 GPU，再重跑 ①')
 gpu, cap, drv, vram = [s.strip() for s in q.stdout.splitlines()[0].split(',')]
 free = shutil.disk_usage('/content').free / 2**30
-step(f'1/5 檢查：{gpu}｜capability {cap}｜驅動 {drv}｜{vram}｜磁碟剩 {free:.0f} GiB')
+step(f'1/5 检查：{gpu}｜capability {cap}｜驱动 {drv}｜{vram}｜磁盘剩 {free:.0f} GiB')
 if tuple(int(x) for x in cap.split('.')) < (8, 0):
-    raise RuntimeError(f'這張卡（capability {cap}）跑不動 int8 模型。請換 L4（或 A100）再重跑 ①。')
+    raise RuntimeError(f'这张卡（capability {cap}）跑不动 int8 模型。请换 L4（或 A100）再重跑 ①。')
 if int(drv.split('.')[0]) < 580:
-    raise RuntimeError(f'驅動 {drv} 不支援 CUDA 13（需要 580 以上）。請換一台執行階段再試。')
+    raise RuntimeError(f'驱动 {drv} 不支持 CUDA 13（需要 580 以上）。请换一台运行时再试。')
 if free < 56 and not (COMFY / 'models' / 'diffusion_models' / UNET).is_file():
-    raise RuntimeError('磁碟剩不到 56 GiB，放不下約 38 GB 的模型。請換一台執行階段。')
+    raise RuntimeError('磁盘剩不到 56 GiB，放不下约 38 GB 的模型。请换一台运行时。')
 
-# ---- 2/5 雲端硬碟（授權視窗在長時間下載之前跳出）與 HF 權杖
+# ---- 2/5 云端硬盘（授权窗口在长时间下载之前跳出）与 HF 令牌
 DATA = Path('/content/h3toybox_data')
 if SAVE_TO_DRIVE:
     try:
@@ -124,49 +124,49 @@ if SAVE_TO_DRIVE:
         drive.mount('/content/drive')
         DATA = Path('/content/drive/MyDrive/H3Toybox')
     except Exception as e:
-        print('⚠️ 沒有掛上雲端硬碟（', e, '）：這次的作品只存在暫存空間，關掉執行階段就會消失')
+        print('⚠️ 没有挂上云端硬盘（', e, '）：这次的作品只存在暂存空间，关掉运行时就会消失')
 DATA.mkdir(parents=True, exist_ok=True)
 try:
     from google.colab import userdata
-    os.environ['HF_TOKEN'] = userdata.get('HF_TOKEN'); hf = '已讀到 HF_TOKEN'
+    os.environ['HF_TOKEN'] = userdata.get('HF_TOKEN'); hf = '已读到 HF_TOKEN'
 except Exception:
-    hf = '沒有 HF_TOKEN，匿名下載（人多時可能被限速）'
+    hf = '没有 HF_TOKEN，匿名下载（人多时可能被限速）'
 step(f'2/5 作品存放：{DATA}｜{hf}')
 
-# ---- 3/5 安裝／更新：ComfyUI、2 個節點組、導演 Skill、H3 Toybox
-step('3/5 安裝／更新程式…')
+# ---- 3/5 安装／更新：ComfyUI、2 个节点组、导演 Skill、H3 Toybox
+step('3/5 安装／更新程序…')
 clone('https://github.com/Comfy-Org/ComfyUI.git', COMFY)
 NODES = {
-    'minimax-h3-audio-t8': 'https://github.com/T8mars/comfyui-minimax-h3-audio-T8',           # 語意橋 Semantic Bridge
-    'ComfyUI-H3-Motion-Context': 'https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context',  # 延伸影片（氣鎖）
+    'minimax-h3-audio-t8': 'https://github.com/T8mars/comfyui-minimax-h3-audio-T8',           # 语义桥 Semantic Bridge
+    'ComfyUI-H3-Motion-Context': 'https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context',  # 延伸视频（气锁）
 }
 for name, url in NODES.items():
     clone(url, COMFY / 'custom_nodes' / name)
-clone('https://github.com/T8mars/comfyui-minimax-h3-prompt-enhancer-T8', '/content/t8-enhancer')  # 只用它的 Skill 文字檔
+clone('https://github.com/T8mars/comfyui-minimax-h3-prompt-enhancer-T8', '/content/t8-enhancer')  # 只用它的 Skill 文本文件
 clone('https://github.com/Huboooo/minimax-h3-colab.git', REPO)
-chunk = COMFY / 'custom_nodes' / 'h3_chunk_ffn'  # 分塊 FFN，省顯存
+chunk = COMFY / 'custom_nodes' / 'h3_chunk_ffn'  # 分块 FFN，省显存
 chunk.mkdir(parents=True, exist_ok=True)
 shutil.copy(REPO / 'tools' / 'h3_chunk_ffn.py', chunk / '__init__.py')
 cuda = subprocess.run([sys.executable, '-c', 'import torch; print(torch.version.cuda or "")'], capture_output=True, text=True)
 if not cuda.stdout.strip().startswith('13'):
-    step('    安裝 CUDA 13 版 PyTorch（int8 權重需要）…')
+    step('    安装 CUDA 13 版 PyTorch（int8 权重需要）…')
     run(sys.executable, '-m', 'pip', 'install', '-q', 'torch', 'torchvision', 'torchaudio',
         '--index-url', 'https://download.pytorch.org/whl/cu130')
 run(sys.executable, '-m', 'pip', 'install', '-q', '-r', COMFY / 'requirements.txt', 'huggingface_hub', 'hf_xet')
 if not shutil.which('ffmpeg'):
-    print('⚠️ 沒有 ffmpeg：延伸影片會失敗')
+    print('⚠️ 没有 ffmpeg：延伸视频会失败')
 
-# ---- 4/5 模型（已有就跳過）
+# ---- 4/5 模型（已有就跳过）
 importlib.invalidate_caches()
 from huggingface_hub import hf_hub_download
 ASSETS = 'dseditor/minimax-h3-studio-assets'
-FILES = [  # (repo, 檔案, 放到 models/ 底下的哪裡)
+FILES = [  # (repo, 文件, 放到 models/ 底下的哪里)
     ('OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion', UNET, 'diffusion_models'),
     ('Comfy-Org/MiniMax-H3', 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'text_encoders'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_video_vae_int8_convrot.safetensors', 'vae'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_audio_vae_fp32.safetensors', 'vae'),
 ] + [(ASSETS, f, str(Path(f).parent)) for f in [
-    # 不下載 pika flex 與 turbo_v4：TurboFusion 融合的 LightX2V Turbo-Fusion 已含兩者（各 0.4），官方說不要再疊
+    # 不下载 pika flex 与 turbo_v4：TurboFusion 融合的 LightX2V Turbo-Fusion 已含两者（各 0.4），官方说不要再叠
     'loras/MysticXXX_MMH3-V2.safetensors',
     'loras/H3_Combat_V2.safetensors',
     'loras/Motion_Repair.safetensors',
@@ -174,29 +174,29 @@ FILES = [  # (repo, 檔案, 放到 models/ 底下的哪裡)
     'semantic_bridge/t8_compat/BUNNY_H3_ActionLogic_Bridge_V1_T8_Compat.safetensors',
 ]]
 missing = [f for f in FILES if not (COMFY / 'models' / f[2] / Path(f[1]).name).is_file()]
-step(f'4/5 模型：{len(FILES) - len(missing)}/{len(FILES)} 已就緒' + (f'，下載其餘 {len(missing)} 個…' if missing else ''))
+step(f'4/5 模型：{len(FILES) - len(missing)}/{len(FILES)} 已就绪' + (f'，下载其余 {len(missing)} 个…' if missing else ''))
 for repo, name, folder in missing:
     target = COMFY / 'models' / folder / Path(name).name
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(hf_hub_download(repo_id=repo, filename=name, local_dir='/content/hf'), target)
     step(f'    {target.name}  {target.stat().st_size / 2**30:.1f} GiB')
-for g in ('VIDEO_PROMPT_WRITING_GUIDE_ref_en.md', 'VIDEO_PROMPT_WRITING_GUIDE_base_en.md'):  # 官方提示詞寫作指南（改寫照它寫）
+for g in ('VIDEO_PROMPT_WRITING_GUIDE_ref_en.md', 'VIDEO_PROMPT_WRITING_GUIDE_base_en.md'):  # 官方提示词写作指南（改写照它写）
     if not (APP / 'guides' / g).is_file():
         (APP / 'guides').mkdir(exist_ok=True)
         shutil.copy(hf_hub_download(repo_id='MiniMaxAI/MiniMax-H3', filename='docs/' + g, local_dir='/content/hf'), APP / 'guides' / g)
 
-# ---- 5/5 啟動（已在跑就重啟）
-step('5/5 啟動 ComfyUI 與 H3 Toybox…')
+# ---- 5/5 启动（已在跑就重启）
+step('5/5 启动 ComfyUI 与 H3 Toybox…')
 for proc in ('comfy_proc', 'toybox_proc'):
     if proc in globals() and globals()[proc].poll() is None:
         globals()[proc].terminate(); globals()[proc].wait()
-# ComfyUI 的輸出資料夾直接設在 DATA/output（不能用連結接過去：ComfyUI 會拒絕存到 output 外面）
+# ComfyUI 的输出文件夹直接设在 DATA/output（不能用链接接过去：ComfyUI 会拒绝存到 output 外面）
 os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 comfy_proc = subprocess.Popen([sys.executable, 'main.py', '--listen', '127.0.0.1', '--port', '8188',
                                '--output-directory', str(DATA / 'output')],
                               cwd=str(COMFY), stdout=open('/content/comfyui.log', 'w'), stderr=subprocess.STDOUT)
 wait_http('http://127.0.0.1:8188/system_stats', 'ComfyUI', '/content/comfyui.log', tries=180)
-# 只寫這台機器的路徑；設置頁改過的內容與 API 金鑰都保留
+# 只写这台机器的路径；设置页改过的内容与 API 密钥都保留
 cfg_path = DATA / 'config.json'
 cfg = json.loads(cfg_path.read_text(encoding='utf-8')) if cfg_path.exists() else {}
 cfg.update(comfy_url='http://127.0.0.1:8188', comfy_input_dir=str(COMFY / 'input'),
@@ -207,16 +207,16 @@ toybox_proc = subprocess.Popen([sys.executable, 'server.py'], cwd=str(APP),
                                env=dict(os.environ, H3TOYBOX_PORT='8190', H3TOYBOX_DATA=str(DATA), H3TOYBOX_SECRETS=str(secrets)),
                                stdout=open('/content/toybox.log', 'w'), stderr=subprocess.STDOUT)
 wait_http('http://127.0.0.1:8190/api/config', 'H3 Toybox', '/content/toybox.log', tries=30)
-step('✅ 完成。點下面的連結打開網頁（顯示成 localhost 也沒關係）；瀏覽器要登入和 Colab 同一個 Google 帳號，不同就跑 ③')
+step('✅ 完成。点下面的链接打开网页（显示成 localhost 也没关系）；浏览器要登录和 Colab 同一个 Google 账号，不同就跑 ③')
 from google.colab import output
-output.serve_kernel_port_as_window(8190, anchor_text='🧸 打開 H3 Toybox')
+output.serve_kernel_port_as_window(8190, anchor_text='🧸 打开 H3 Toybox')
 """),
-    code("""#@title ② 重新打開網頁（連結失效或分頁關掉時跑這格）
+    code("""#@title ② 重新打开网页（链接失效或标签页关掉时跑这格）
 from google.colab import output
-output.serve_kernel_port_as_window(8190, anchor_text='🧸 打開 H3 Toybox')
+output.serve_kernel_port_as_window(8190, anchor_text='🧸 打开 H3 Toybox')
 """),
-    code("""#@title ③（可選）用 cloudflare 網址開 H3 Toybox：瀏覽器登入的 Google 帳號和 Colab 不同時用
-# ⚠️ 網址沒有密碼，拿到的人都能用你的 GPU —— 不要貼到公開的地方。
+    code("""#@title ③（可选）用 cloudflare 网址开 H3 Toybox：浏览器登录的 Google 账号和 Colab 不同时用
+# ⚠️ 网址没有密码，拿到的人都能用你的 GPU —— 不要贴到公开的地方。
 import re, subprocess, time
 from pathlib import Path
 CF = Path('/content/cloudflared')
@@ -227,7 +227,7 @@ if not CF.exists():
 old = globals().get('tun')
 if old and old.poll() is None:
     old.terminate(); old.wait()
-# 輸出寫進檔案，不要接 PIPE：PIPE 沒人讀會塞滿，通道就卡住
+# 输出写进文件，不要接 PIPE：PIPE 没人读会塞满，通道就卡住
 tun = subprocess.Popen([str(CF), 'tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:8190'],
                        stdout=open('/content/cloudflared.log', 'w'), stderr=subprocess.STDOUT)
 url = None
@@ -236,9 +236,9 @@ for _ in range(60):
     m = re.search(r'https://[a-z0-9-]+\\.trycloudflare\\.com', open('/content/cloudflared.log').read())
     if m:
         url = m.group(0); break
-print('👉 H3 Toybox：', url or '（沒拿到網址，看 /content/cloudflared.log）')
+print('👉 H3 Toybox：', url or '（没拿到网址，看 /content/cloudflared.log）')
 """),
-    code("""#@title 🔍 出問題時跑這格：看 GPU、安裝、ComfyUI 與 H3 Toybox 的紀錄
+    code("""#@title 🔍 出问题时跑这格：看 GPU、安装、ComfyUI 与 H3 Toybox 的记录
 import subprocess
 
 
@@ -246,14 +246,14 @@ def tail(path, n=2000):
     try:
         return open(path, encoding='utf-8', errors='ignore').read()[-n:]
     except FileNotFoundError:
-        return '（還沒有這個檔案）'
+        return '（还没有这个文件）'
 
 
 print(subprocess.run(['nvidia-smi'], capture_output=True, text=True).stdout)
 print(subprocess.run(['free', '-g'], capture_output=True, text=True).stdout)
-print('---- 安裝（/content/h3_setup.log）----')
+print('---- 安装（/content/h3_setup.log）----')
 print(tail('/content/h3_setup.log', 1500))
-print('---- ComfyUI（/content/comfyui.log，只列重點）----')
+print('---- ComfyUI（/content/comfyui.log，只列重点）----')
 keys = ('error', 'Error', 'Traceback', 'out of memory', 'Prompt executed', 'IMPORT FAILED')
 print('\\n'.join(l for l in tail('/content/comfyui.log', 10**7).splitlines() if any(k in l for k in keys))[-4000:])
 print('---- H3 Toybox（/content/toybox.log）----')
@@ -270,7 +270,7 @@ for fname, cs in NOTEBOOKS.items():
                        'kernelspec': {'name': 'python3', 'display_name': 'Python 3'}},
           'nbformat': 4, 'nbformat_minor': 0}
     io.open(fname, 'w', encoding='utf-8', newline='\n').write(json.dumps(nb, ensure_ascii=False, indent=1) + '\n')
-    # 自檢：每個 code cell 都要能編譯
+    # 自检：每个 code cell 都要能编译
     for i, c in enumerate(cs):
         if c['cell_type'] == 'code':
             compile(c['source'], f'{fname}:cell{i}', 'exec')
