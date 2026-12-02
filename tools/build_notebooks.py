@@ -67,7 +67,7 @@ SAVE_TO_DRIVE = True  #@param {type:"boolean"}
 #@markdown **API 密钥也存到云端硬盘**（下次不用重贴；但云端硬盘里会有一份密钥文件）
 SAVE_API_KEYS = False  #@param {type:"boolean"}
 #@markdown ---
-#@markdown **要安装的生产模式**：只下载勾选的，网页上每条任务再选用哪一个；按推测的画质从高到低排；显卡不够的会自动跳过
+#@markdown #### 要安装的生产模式（只下载勾选的，网页上每条任务再选；按推测的画质从高到低排；显卡不够的会自动跳过）
 #@markdown 极致画质（dmad_pdmd BF16）：BF16 主模型＋BF16 文本编码器＋FP16 VAE，要 75 GiB 以上的卡（A100 80GB、G4），约 98 GB
 极致画质 = False  #@param {type:"boolean"}
 #@markdown 高质量（dmad_pdmd INT8）：不挂 LoRA，L4 起，约 40 GB（和标准一起装只多 21 GB）
