@@ -1511,6 +1511,18 @@ def attention_choice(req):
     return {"sparse": True, "dense": False}.get(req.get("attention"))
 
 
+def check_loras(cfg, wf):
+    """Refuse a job whose LoRAs are not on disk (a bare mode with 动作强度 on, installed before ① fetched the
+    Toybox LoRAs for every mode) instead of letting ComfyUI fail on it."""
+    folder = Path(cfg["comfy_input_dir"]).parent / "models" / "loras"
+    if not folder.is_dir():
+        return
+    missing = [n["inputs"]["lora_name"] for n in wf.values() if n["class_type"] == "LoraLoaderModelOnly"
+               and not (folder / n["inputs"]["lora_name"]).is_file()]
+    if missing:
+        raise ValueError("动作强度要用的 LoRA 还没下载（" + "、".join(missing) + "）：重跑笔记本 ① 会补上，或先把动作强度设成「关」")
+
+
 def attention_fields(profile, gpu, sparse):
     """What a job records about its attention: the setting that ran and the stats name its step times go under."""
     used = profiles.spec(profile, gpu, sparse)["sparse"]
@@ -1598,7 +1610,8 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profi
             bypass(wf, node_id)
         else:
             node["inputs"]["strength_model"] = round(node["inputs"]["strength_model"] * mult, 4)
-    profiles.apply(wf, profile, gpu, sparse=attention_choice(req))
+    # bare modes skip the 文戏 group but still hang the 动作 group: the ones left after the intensity step above
+    profiles.apply(wf, profile, gpu, sparse=attention_choice(req), keep_loras=cfg["loras"]["action"])
     profiles.set_seed(wf, seed)
     return wf, seed
 
@@ -1636,6 +1649,7 @@ def generate(cfg, req, *, attempt=None):
                 tail=cfg["extend"]["tail_seconds"])
         src_job = {"tail_name": tail}
     wf, seed = build_generate(cfg, final_text, chosen, task, req, size, src_job, profile, gpu)
+    check_loras(cfg, wf)
     job = {"id": job_id, "created": time.time(), "status": "queued", "mode": mode, "task": task,
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": req["aspect"],
            "resolution": req["resolution"], "width": size[0], "height": size[1], "seconds": req["seconds"],

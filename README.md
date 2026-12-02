@@ -66,8 +66,8 @@
 | 模式（按推測的畫質從高到低） | 模型組合 | 顯卡 | 單獨安裝約 |
 |---|---|---|---|
 | 極致畫質（dmad_pdmd BF16） | TriPRISM dmad_pdmd BF16＋BF16 文字編碼器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
-| 高質量（dmad_pdmd INT8） | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8，不掛 LoRA；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
-| 標準（TurboFusion INT8，預設） | [TriPRISM TurboFusion](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion) INT8，不掛 LoRA；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
+| 高質量（dmad_pdmd INT8） | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8，預設不掛 LoRA（動作強度可掛動作組）；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
+| 標準（TurboFusion INT8，預設） | [TriPRISM TurboFusion](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism-TurboFusion) INT8，預設不掛 LoRA（動作強度可掛動作組）；全解析度 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、關稀疏注意力） | 40 GB（大卡 45 GB） |
 | 基礎（PRISM INT8＋SelfLift） | [dseditor](https://github.com/dseditor/minimax-h3-colab) 原版的組合：[PRISM](https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM) INT8＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
 | 高速（FastH3 Omni） | [FastH3 Omni](https://huggingface.co/FastVideo/FastH3-Omni-Comfy)（G4 用 NVFP4，其他卡用 INT8），**只能用於參考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
@@ -77,7 +77,7 @@
   - 高速在非 Blackwell 卡用 INT8 版，不用 FP8：FP8 在 A100 上是模擬運算，在 L4 上又放不下。
   - FastH3 Omni 是參考生成（Ref2VA）模型，至少要一張圖片或一段影片，純文字、首尾幀會被擋下。
   - 高質量在 L4 上保留 INT8 VAE 和稀疏注意力，才放得進 22.5 GiB 顯存。
-- 標準和高質量除了主模型，其他設定完全一樣（不掛 LoRA、不用語意橋、同樣的 VAE 與稀疏注意力規則），兩者可以一對一比較。動作強度只對基礎有效。
+- 標準和高質量除了主模型，其他設定完全一樣（預設不掛 LoRA、不用語意橋、同樣的 VAE 與稀疏注意力規則），兩者可以一對一比較。動作強度只對基礎有效。
 - 標準用的 TurboFusion 融合的 LightX2V Turbo-Fusion 本身就含 Pika Flex 0.4 和 turbo v4 0.4，官方說不要再疊這些 LoRA，所以標準不再另掛任何 LoRA；基礎保留原本的疊法以便對照。
 - 幾種模式共用的文字編碼器（`qwen3vl_32b_minimax_h3_nvfp4_awq`，極致畫質用 bf16）、VAE 只下載一次；檔案清單在 `toybox/profiles.py`，筆記本與網頁用的是同一份。
 - 影像位移 12、聲音位移 3。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。

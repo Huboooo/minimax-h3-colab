@@ -783,9 +783,12 @@ function syncProfile() {
   $("#profileSel").value = state.profile;
   const cur = profileById(state.profile);
   $("#profileHint").textContent = cur ? cur.desc : "还没有能用的生产模式：在笔记本 ① 勾选并安装";
-  const noLoras = !!cur && !cur.loras;  // 动作强度 only scales LoRAs
-  $("#intensitySeg").classList.toggle("disabled", noLoras);
-  $("#intensityNote").hidden = !noLoras;
+  // bare modes skip the 文戏 LoRA; 动作强度 still hangs the 动作 group on them (关 = no LoRA at all).
+  // 高速 (pruned FastH3) takes no LoRA at all.
+  const noIntensity = !!cur && cur.intensity === false;
+  $("#intensitySeg").classList.toggle("disabled", noIntensity);
+  $("#intensityNote").hidden = !cur || cur.loras;
+  $("#intensityNote").textContent = noIntensity ? "这个模式不挂 LoRA" : "这个模式只挂动作组 LoRA，关＝不挂";
   syncAttention(cur);
 }
 

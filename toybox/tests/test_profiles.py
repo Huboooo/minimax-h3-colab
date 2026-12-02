@@ -73,7 +73,11 @@ class VideoGraphTest(unittest.TestCase):
                         self.assertEqual(clip, profiles.name(spec["files"]["te"]))
                         self.assertIn(profiles.name(spec["files"]["vae"]), vaes)
                         self.assertIn("minimax_h3_audio_vae_fp32.safetensors", vaes)
-                        self.assertEqual("LoraLoaderModelOnly" in ct, spec["loras"] != "none")
+                        loras = {n["inputs"]["lora_name"] for n in wf.values() if n["class_type"] == "LoraLoaderModelOnly"}
+                        # 动作强度 mid: every mode hangs the 动作 group; only the modes with their own stack add 文戏
+                        action = {"H3_Combat_V2.safetensors", "H3_SPEED_slider.safetensors", "Motion_Repair.safetensors"}
+                        self.assertEqual(action <= loras, spec.get("action_loras", True), loras)
+                        self.assertEqual("MysticXXX_MMH3-V2.safetensors" in loras, spec["loras"] != "none")
                         self.assertEqual("BlockSparseAttention" in ct, spec["sparse"])
                         self.assertEqual("MiniMaxH3SemanticBridgeApplyT8" in ct, spec["bridge"])
                         sampler = wf[scope["N_SAMPLER"]]
@@ -115,8 +119,14 @@ class VideoGraphTest(unittest.TestCase):
             unet = lambda wf: next(n for n in wf.values() if n["class_type"] == "UNETLoader")
             unet(a)["inputs"]["unet_name"] = unet(b)["inputs"]["unet_name"]
             self.assertEqual(a, b)  # same graph once the model file is set aside
-        self.assertNotIn("LoraLoaderModelOnly", classes(build("turbofusion", L4)[0]))
+        self.assertNotIn("LoraLoaderModelOnly", classes(build("turbofusion", L4)[0]))  # 动作强度 关: bare
         self.assertIn("BlockSparseAttention", classes(build("turbofusion", L4)[0]))
+        high = build("turbofusion", G4, intensity="high")[0]
+        strengths = {n["inputs"]["lora_name"]: n["inputs"]["strength_model"]
+                     for n in high.values() if n["class_type"] == "LoraLoaderModelOnly"}
+        self.assertEqual(strengths, {"H3_Combat_V2.safetensors": 0.845, "H3_SPEED_slider.safetensors": 2.6,
+                                     "Motion_Repair.safetensors": 0.455})
+        self.assertEqual(dangling(high), [])
         self.assertNotIn("BlockSparseAttention", classes(build("turbofusion", G4)[0]))
 
     def test_balanced_on_small_and_big_cards(self):
@@ -156,6 +166,23 @@ class ScheduleTest(unittest.TestCase):
             profiles.PROFILES["balanced"]["schedule"] = original
         sched = next(n for n in wf.values() if n["class_type"] == "BetaSamplingScheduler")["inputs"]
         self.assertEqual((sched["steps"], sched["alpha"], sched["beta"]), (8, 0.5, 0.7))
+
+
+class ActionLoraTest(unittest.TestCase):
+    def test_speed_takes_no_lora(self):
+        wf, _ = build("speed", G4, intensity="high")
+        self.assertNotIn("LoraLoaderModelOnly", classes(wf))
+        self.assertEqual(dangling(wf), [])
+        self.assertFalse(any("loras/" in f[1] for f in profiles.files("speed", G4)))
+        modes = {m["id"]: m for m in profiles.available(G4, lambda f: True, lambda c: True)}
+        self.assertEqual({k: m["intensity"] for k, m in modes.items()},
+                         {"quality": True, "balanced": True, "turbofusion": True, "classic": True, "speed": False})
+
+    def test_bare_mode_counts_as_installed_without_loras(self):
+        no_loras = lambda f: "loras/" not in f[1]
+        modes = {m["id"]: m for m in profiles.available(G4, no_loras, lambda c: True)}
+        self.assertTrue(modes["turbofusion"]["available"])
+        self.assertFalse(modes["classic"]["available"])  # its own stack needs them
 
 
 class AttentionTest(unittest.TestCase):
@@ -274,7 +301,10 @@ class DownloadListTest(unittest.TestCase):
         quality = [profiles.name(f) for f in profiles.files("quality", G4)]
         self.assertIn("qwen3vl_32b_minimax_h3_bf16.safetensors", quality)
         self.assertIn("minimax_h3_video_vae_fp16.safetensors", quality)
-        self.assertFalse(any("loras/" in f[1] for f in profiles.files("quality", G4)))
+        self.assertFalse(any("loras/" in f[1] for f in profiles.required_files("quality", G4)))
+        # downloaded anyway, for 动作强度 on a bare mode
+        self.assertEqual([f for f in profiles.files("quality", G4) if "loras/" in f[1]], profiles.TOYBOX_LORAS)
+        self.assertEqual(len(profiles.files("classic", L4)), len(set(profiles.files("classic", L4))))
         speed_a100 = profiles.files("speed", A100_80)
         self.assertIn(("FastVideo/FastH3-Omni-Comfy", "diffusion_models/fasth3_omniref_8step_pruned_int8_convrot.safetensors",
                        "diffusion_models"), speed_a100)

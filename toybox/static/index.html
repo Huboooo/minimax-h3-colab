@@ -112,7 +112,7 @@
         <input id="seconds" type="range" min="3" max="15" step="1" value="10">
       </div>
       <div class="opt" data-only="video agent" data-hide="dh">
-        <label>动作强度 <span class="tip" title="关：只应用文戏 LoRA；开启：应用全部 LoRA，动作 LoRA 强度依等级缩放">?</span> <small class="hint" id="intensityNote" hidden>这个模式不挂 LoRA</small></label>
+        <label>动作强度 <span class="tip" title="关：基础模式只挂文戏 LoRA，其他模式不挂 LoRA；低／中／高：再挂上动作组 LoRA，强度按等级缩放（分组在 ⚙ 设置）">?</span> <small class="hint" id="intensityNote" hidden>这个模式只挂动作组 LoRA，关＝不挂</small></label>
         <div class="seg" id="intensitySeg">
           <button data-v="off" class="active">关（文戏）</button><button data-v="low">低</button><button data-v="mid">中</button><button data-v="high">高</button>
         </div>
@@ -215,7 +215,7 @@
         </details>
       </fieldset>
       <fieldset>
-        <div class="cfg-head"><h3>🎛 LoRA 分组</h3><span class="hint">动作强度为“关”时只应用文戏 LoRA</span></div>
+        <div class="cfg-head"><h3>🎛 LoRA 分组</h3><span class="hint">文戏：基础模式常驻；动作：动作强度不是“关”时挂上，所有模式都适用</span></div>
         <div id="cfgLoras"></div>
       </fieldset>
     </div>

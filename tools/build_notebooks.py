@@ -51,14 +51,14 @@ TOYBOX = [
 ## 生产模式（在 ① 勾选安装，网页上每条任务再选）
 | 模式（按推测的画质从高到低） | 说明 | 显卡 | 单独安装约 |
 |---|---|---|---|
-| 极致画质（dmad_pdmd BF16） | BF16 主模型＋BF16 文本编码器＋FP16 VAE，不挂 LoRA | 75 GiB 以上（A100 80GB、G4） | 98 GB |
-| 高质量（dmad_pdmd INT8） | TriPRISM dmad_pdmd，不挂 LoRA；全分辨率 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
-| 标准（TurboFusion INT8，默认） | TriPRISM TurboFusion，不挂 LoRA；除了主模型，设置和高质量完全一样 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
+| 极致画质（dmad_pdmd BF16） | BF16 主模型＋BF16 文本编码器＋FP16 VAE，默认不挂 LoRA | 75 GiB 以上（A100 80GB、G4） | 98 GB |
+| 高质量（dmad_pdmd INT8） | TriPRISM dmad_pdmd，默认不挂 LoRA；全分辨率 8 步 Euler＋simple | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
+| 标准（TurboFusion INT8，默认） | TriPRISM TurboFusion，默认不挂 LoRA；除了主模型，设置和高质量完全一样 | L4 起（32 GiB 以上的卡改用 FP16 VAE、关稀疏注意力） | 40 GB（大卡 45 GB） |
 | 基础（PRISM INT8＋SelfLift） | dseditor 原版的组合：PRISM＋pika flex＋turbo_v4，SelfLift 低清 4 步＋高清 4 步 | L4 起 | 44 GB |
 | 高速（FastH3 Omni） | G4 用 NVFP4，其他卡用 INT8，**只能用于参考生成** | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
 - 画质排序是根据模型精度和采样设置的推测，还没有实测对比；L4 上最值得比的是高质量和标准。
-- 几种模式共用的文本编码器、VAE 只下载一次；显卡不够的模式勾了也会自动跳过。
+- 几种模式共用的文本编码器、VAE 只下载一次；每种模式都顺带下载 4 个 Toybox LoRA，动作强度不是「关」时挂上动作组；显卡不够的模式勾了也会自动跳过。
 - 视频位移 12、音频位移 3；其他 LoRA 与语义桥镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
 
 最新版：<https://github.com/Huboooo/minimax-h3-colab>"""),
@@ -71,9 +71,9 @@ SAVE_API_KEYS = False  #@param {type:"boolean"}
 #@markdown #### 要安装的生产模式（只下载勾选的，网页上每条任务再选；按推测的画质从高到低排；显卡不够的会自动跳过）
 #@markdown 极致画质（dmad_pdmd BF16）：BF16 主模型＋BF16 文本编码器＋FP16 VAE，要 75 GiB 以上的卡（A100 80GB、G4），约 98 GB
 极致画质 = False  #@param {type:"boolean"}
-#@markdown 高质量（dmad_pdmd INT8）：不挂 LoRA，L4 起，约 40 GB（和标准一起装只多 21 GB）
+#@markdown 高质量（dmad_pdmd INT8）：默认不挂 LoRA，L4 起，约 40 GB（和标准一起装只多 21 GB）
 高质量 = False  #@param {type:"boolean"}
-#@markdown 标准（TurboFusion INT8）：默认，不挂 LoRA，除了主模型设置和高质量一样，L4 起，约 40 GB
+#@markdown 标准（TurboFusion INT8）：默认，默认不挂 LoRA，除了主模型设置和高质量一样，L4 起，约 40 GB
 标准 = True  #@param {type:"boolean"}
 #@markdown 基础（PRISM INT8＋SelfLift）：dseditor 原版的组合，L4 起，约 44 GB（和标准一起装只多 24 GB）
 基础 = False  #@param {type:"boolean"}

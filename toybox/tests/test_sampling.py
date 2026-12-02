@@ -81,12 +81,16 @@ class GraphTest(unittest.TestCase):
         # an old page that still sends "fast" builds the same graph
         self.assertEqual(self.build()[0], self.build(fast=True)[0])
 
-    def test_standard_mode_hangs_no_loras(self):
-        # 标准 (the default) runs TurboFusion bare, like 高质量: its fused LightX2V already holds pika flex and turbo v4
-        for intensity in ("off", "high"):
-            wf, _ = self.build(intensity=intensity)
-            self.assertNotIn("LoraLoaderModelOnly", [n["class_type"] for n in wf.values()])
-            self.assertEqual(wf["331"]["inputs"]["model"], ["192", 0])  # small card: UNet → attention → sparse → shift
+    def test_standard_mode_hangs_only_action_loras(self):
+        # 标准 (the default) runs TurboFusion without the 文戏 LoRA, like 高质量: its fused LightX2V already holds
+        # pika flex and turbo v4. 动作强度 关 leaves it bare; 低/中/高 hang the 动作 group only.
+        wf, _ = self.build(intensity="off")
+        self.assertNotIn("LoraLoaderModelOnly", [n["class_type"] for n in wf.values()])
+        self.assertEqual(wf["331"]["inputs"]["model"], ["192", 0])  # small card: UNet → attention → sparse → shift
+        wf, _ = self.build(intensity="high")
+        self.assertEqual(sorted(k for k, n in wf.items() if n["class_type"] == "LoraLoaderModelOnly"), ["342", "343", "344"])
+        self.assertEqual(wf["342"]["inputs"]["model"], ["192", 0])  # 文戏 (400) bypassed: UNet → Combat → …
+        self.assertEqual(dangling(wf), [])
         self.assertEqual(scope["DEFAULT_CONFIG"]["loras"]["drama"], ["400"])  # still used by 原版
         self.assertNotIn("steps", scope["DEFAULT_CONFIG"])
 

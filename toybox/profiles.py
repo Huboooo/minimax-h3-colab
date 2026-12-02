@@ -41,7 +41,7 @@ ORDER = ("quality", "balanced", "turbofusion", "classic", "speed")
 PROFILES = {
     "turbofusion": {
         # the same setup as balanced, only the main model differs, so the two compare one-to-one
-        "label": "标准（TurboFusion INT8）", "desc": "TriPRISM TurboFusion INT8（LightX2V 加速已融合），不挂 LoRA，Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
+        "label": "标准（TurboFusion INT8）", "desc": "TriPRISM TurboFusion INT8（LightX2V 加速已融合），默认不挂 LoRA（动作强度可挂动作组），Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
         "unet": (TURBOFUSION, "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors"),
         "te": "nvfp4", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
         "schedule": "simple", "steps": 8, "dh": ("euler", 8)},
@@ -52,21 +52,21 @@ PROFILES = {
         "te": "nvfp4", "vae": "int8", "loras": "classic", "sparse": True, "bridge": True,
         "schedule": "selflift", "steps": 8, "low_steps": 4, "dh": ("res_multistep", 6)},
     "balanced": {
-        "label": "高质量（dmad_pdmd INT8）", "desc": "TriPRISM dmad_pdmd INT8，不挂 LoRA，Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
+        "label": "高质量（dmad_pdmd INT8）", "desc": "TriPRISM dmad_pdmd INT8，默认不挂 LoRA（动作强度可挂动作组），Euler＋simple 8 步；大显存卡用 FP16 VAE、关稀疏注意力",
         "unet": (TRIPRISM, "Sulphur3_10ErosMax_SingularityV2_TriPRISM_dmad_pdmd_realism_int8_convrot.safetensors"),
         "te": "nvfp4", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
         "schedule": "simple", "steps": 8, "dh": ("euler", 8)},
     "quality": {
-        "label": "极致画质（dmad_pdmd BF16）", "desc": "TriPRISM dmad_pdmd BF16 + BF16 文本编码器 + FP16 VAE，不挂 LoRA",
+        "label": "极致画质（dmad_pdmd BF16）", "desc": "TriPRISM dmad_pdmd BF16 + BF16 文本编码器 + FP16 VAE，默认不挂 LoRA（动作强度可挂动作组）",
         "unet": (TRIPRISM, "Sulphur3_10ErosMax_SingularityV2_TriPRISM_dmad_pdmd_realism_bf16.safetensors"),
         "te": "bf16", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
         "schedule": "simple", "steps": 8, "dh": ("euler", 8), "min_vram": 75, "min_ram": 48},
     "speed": {
-        "label": "高速（FastH3 Omni）", "desc": "FastH3 Omni，不挂 LoRA；只能用于参考生成（至少一张图片或一段视频）",
+        "label": "高速（FastH3 Omni）", "desc": "FastH3 Omni，不挂 LoRA（剪枝＋量化模型，动作强度不适用）；只能用于参考生成（至少一张图片或一段视频）",
         # Blackwell runs NVFP4 natively; elsewhere FP8 is emulated (A100) or too big (L4), INT8 is native everywhere
         "unet": ("FastVideo/FastH3-Omni-Comfy", "diffusion_models/fasth3_omniref_8step_pruned_int8_convrot.safetensors"),
         "unet_blackwell": ("FastVideo/FastH3-Omni-NVFP4-QAD-Comfy", "fasth3_omniref_qad_nvfp4_comfy.safetensors"),
-        "te": "nvfp4", "vae": "fp16", "loras": "none", "sparse": False, "bridge": False,
+        "te": "nvfp4", "vae": "fp16", "loras": "none", "action_loras": False, "sparse": False, "bridge": False,
         "schedule": "simple", "steps": 8, "dh": ("euler", 8), "min_vram": 38, "min_ram": 48, "ref_only": True},
 }
 DEFAULT = "turbofusion"
@@ -106,8 +106,8 @@ def spec(pid, gpu=None, sparse=None):
     return p
 
 
-def files(pid, gpu=None):
-    """Everything a mode needs on disk, in download order."""
+def required_files(pid, gpu=None):
+    """What a mode cannot run without, in download order."""
     p = spec(pid, gpu)
     out = [p["files"]["unet"], p["files"]["te"], p["files"]["vae"], AUDIO_VAE]
     if p["loras"] in ("toybox", "classic"):
@@ -117,6 +117,16 @@ def files(pid, gpu=None):
     if p["bridge"]:
         out.append(BRIDGE)
     return out
+
+
+def files(pid, gpu=None):
+    """Everything the notebook downloads for a mode: its required files, plus the Toybox LoRAs (about 1 GB)
+    for the bare modes, which hang the 动作 group when 动作强度 is not 关. The mode counts as installed without
+    them; a job that wants them while they are missing is refused with a hint to rerun ①."""
+    out = required_files(pid, gpu)
+    if not spec(pid, gpu).get("action_loras", True):
+        return out
+    return out + [f for f in TOYBOX_LORAS if f not in out]
 
 
 def files_for(pids, gpu=None):
@@ -141,16 +151,19 @@ def hardware_problem(pid, gpu=None):
 
 
 def available(gpu, has_file, has_node):
-    """Every mode for the page: {id, label, desc, available, reason, ref_only, loras}.
-    has_file((repo, path, folder)) and has_node(class_name) say what this ComfyUI has installed."""
+    """Every mode for the page: {id, label, desc, available, reason, ref_only, loras (the mode's own LoRA stack,
+    文戏 included), sparse, sparse_locked}. has_file((repo, path, folder)) and has_node(class_name) say what
+    this ComfyUI has installed."""
     out = []
     for pid in ORDER:
         p = spec(pid, gpu)
         reason = hardware_problem(pid, gpu)
-        if not reason and (not all(has_file(f) for f in files(pid, gpu)) or not all(has_node(n) for n in p.get("nodes", ()))):
+        if not reason and (not all(has_file(f) for f in required_files(pid, gpu))
+                           or not all(has_node(n) for n in p.get("nodes", ()))):
             reason = "未安装：在笔记本 ① 勾选后重跑"
         out.append({"id": pid, "label": p["label"], "desc": p["desc"], "available": reason is None, "reason": reason or "",
                     "ref_only": bool(p.get("ref_only")), "loras": p["loras"] != "none",
+                    "intensity": p["loras"] != "none" or p.get("action_loras", True),
                     "sparse": p["sparse_default"], "sparse_locked": small_card(gpu)})
     return out
 
@@ -193,9 +206,10 @@ def set_seed(wf, seed):
         wf[k]["inputs"]["seed"] = seed
 
 
-def apply(wf, pid, gpu=None, kind="video", sparse=None):
+def apply(wf, pid, gpu=None, kind="video", sparse=None, keep_loras=()):
     """Rewire a built graph (WF.json, WF_classic.json or DH.json) for a mode. Run it last, after the
-    request-specific nodes are in, so the bypasses rewire those too. sparse overrides the mode's attention."""
+    request-specific nodes are in, so the bypasses rewire those too. sparse overrides the mode's attention.
+    keep_loras: LoRA node ids a bare mode still hangs (the 动作 group while 动作强度 is not 关)."""
     p = spec(pid, gpu, sparse)
     for node in wf.values():
         ct, i = node["class_type"], node["inputs"]
@@ -207,7 +221,8 @@ def apply(wf, pid, gpu=None, kind="video", sparse=None):
             i["vae_name"] = name(p["files"]["vae"])
     if p["loras"] == "none":
         for k in nodes_of(wf, "LoraLoaderModelOnly"):
-            bypass(wf, k)
+            if k not in keep_loras or not p.get("action_loras", True):
+                bypass(wf, k)
     if not p["sparse"]:
         for k in nodes_of(wf, "BlockSparseAttention", "ModelAttentionBackend"):
             bypass(wf, k)
