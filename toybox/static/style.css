@@ -1241,6 +1241,7 @@ fieldset {
   gap: 12px;
   padding: 16px 18px;
   background: #ffffff;
+  min-width: 0;
 }
 legend {
   font-weight: 700;
@@ -1276,63 +1277,86 @@ fieldset select:focus, fieldset input:focus {
   border-color: var(--primary);
   box-shadow: var(--ring);
 }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.providers { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-.prov { cursor: pointer; }
-.prov input { display: none; }
-.prov span {
+/* 每个区块：标题＋右上角的 Gemini／OpenAI 切换；下面是「标签｜栏位」一行一项 */
+.cfg-head {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  height: 100%;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  padding: 12px 14px;
-  background: #ffffff;
-  box-shadow: var(--shadow-xs);
-  transition: all var(--trans);
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
 }
-.prov:hover span {
-  border-color: var(--border-hover);
-  background: var(--bg-hover);
-}
-.prov span b {
+.cfg-head h3 {
+  margin: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ink);
 }
-.prov span small {
-  color: var(--ink-soft);
-  font-weight: 400;
+.providers {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: #f1f5f9;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+}
+fieldset label.prov { display: block; cursor: pointer; }
+.prov input { display: none; }
+.prov span {
+  display: block;
+  padding: 5px 12px;
+  border-radius: 6px;
   font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  transition: all var(--trans);
 }
+.prov:hover span { color: var(--ink); }
 .prov input:checked + span {
-  border-color: var(--primary);
-  background: var(--primary-light);
-  box-shadow: 0 0 0 1px var(--primary);
-}
-.prov input:checked + span b {
+  background: #ffffff;
   color: var(--primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 .prov-panel {
+  --label-w: 64px;
   display: none;
   flex-direction: column;
-  gap: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  padding: 14px;
-  background: var(--bg-surface-subtle);
+  gap: 10px;
 }
 .prov-panel.on {
   display: flex;
   animation: rise-in 0.18s var(--ease);
 }
-.key-row { display: flex; gap: 8px; align-items: center; }
-.key-row .pill { flex: none; white-space: nowrap; }
-.verify { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.vres { font-size: 13px; font-weight: 600; }
+fieldset label.row {
+  display: grid;
+  grid-template-columns: var(--label-w) 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.row-label { color: var(--ink-soft); }
+.row-ctl { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.row-ctl .pill { flex: none; white-space: nowrap; min-width: 76px; height: 34px; }  /* 两个按钮等宽，输入框右缘对齐 */
+/* 提示、验证结果、开关都和栏位对齐，左边的标签列留白 */
+.prov-panel > .hint, .prov-panel > .vres, .prov-panel > .switch { margin: 0 0 0 calc(var(--label-w) + 12px); }
+.vres { font-size: 12px; font-weight: 600; }
+.vres:empty { display: none; }
 .vres.ok { color: var(--green); }
 .vres.bad { color: var(--danger); }
+.adv { border-top: 1px dashed var(--border); padding-top: 10px; }
+.adv summary {
+  cursor: pointer;
+  width: max-content;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.adv summary:hover { color: var(--ink); }
+.adv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
 .lora-row {
   display: flex;
   justify-content: space-between;

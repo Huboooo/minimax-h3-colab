@@ -4,12 +4,12 @@
 
 - `server.py`：單檔、只用標準庫＋PIL＋av 的 HTTP 伺服器，驅動 ComfyUI，也呼叫改寫、生圖、規劃的 API
 - `static/`：網頁（`index.html`、`app.js`、`style.css`）
-- `WF.json`：一般影片工作流範本（SelfLift 兩段採樣）；`DH.json`：🗣 數字人工作流範本（單次採樣）
+- `WF.json`：一般影片工作流範本（全解析度單次採樣：SamplerCustom＋beta57 8 步）；`DH.json`：🗣 數字人工作流範本（KSampler 8 步）
 - `directional_skills/`：內建導演 Skill（產品廣告）；`tests/`：`python -m unittest discover -s toybox/tests`
 
 ## Colab
 
-只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、3 個節點組、T8 導演 Skill 與這個 repo → 下載約 41 GB 影片模型（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
+只要跑 **① 一鍵部署**：檢查 GPU → 掛雲端硬碟 → 安裝／更新 ComfyUI、2 個節點組、T8 導演 Skill 與這個 repo → 下載約 38 GB 影片模型（已有就跳過）→ 啟動 ComfyUI（8188，只聽 127.0.0.1）與 H3 Toybox（8190）→ 用 Colab 內建代理開網頁。
 
 - **重跑 ① 就是更新程式並重啟**：`git pull` 這個 repo 與各節點組，已裝的套件、已下載的模型會跳過。
 - **②** 只重開網頁連結；**③（可選）** cloudflare 網址（沒有密碼，不要公開分享）；**🔍** 看紀錄。
@@ -32,8 +32,8 @@
 
 素材盤放一張人物照（只用第一張圖片），寫台詞和語氣，選秒數（5～15）、清晰度與 seed。
 
-- 工作流是 `DH.json`：TriPRISM TurboFusion、單一 KSampler（Euler 8 步、cfg 1）、SigmaShift 影像 12／聲音 3、BlockSparseAttention，**不掛 LoRA、不經過 SelfLift**；照片先縮到固定像素量（480P 約 0.4、720P 約 0.9、1080P 約 2.0 百萬像素），所以照片比例就是影片比例。
-- 採樣器與存檔節點用 Toybox 的 id（`397`、`sv`），進度、完成、加入素材庫都和其他影片一樣；數字人的耗時不寫進 SelfLift 的 `stats.json`。
+- 工作流是 `DH.json`：TriPRISM TurboFusion、單一 KSampler（Euler 8 步、cfg 1）、SigmaShift 影像 12／聲音 3、BlockSparseAttention，**不掛 LoRA**；照片先縮到固定像素量（480P 約 0.4、720P 約 0.9、1080P 約 2.0 百萬像素），所以照片比例就是影片比例。
+- 採樣器與存檔節點用 Toybox 的 id（`397`、`sv`），進度、完成、加入素材庫都和其他影片一樣；耗時一樣寫進 `stats.json`。
 - 提示詞沒寫 `@图片1` 時會自動補在最前面；開啟改寫時照 🧸 參考生成的方式改寫（這張照片＋你的描述），秒數同樣限制在 5～15。
 
 ## 🧵 延伸影片（參考模式）
@@ -45,30 +45,30 @@
 3. 原片最後一格同時當成一張參考圖，告訴改寫模型「從這一格接下去」
 4. 解碼後 `MiniMaxH3MotionContextTrim` 剪掉那 22 格，再用 ffmpeg 把原片接上新片段 → `outputs/<job>_full.mp4`
 
-SelfLift 採樣器會把 `minimax_keyframes` 縮到低解析度階段，所以首尾幀與氣鎖都能直接接兩段採樣。
-
 ## 工作流改動（相對 WF.json）
 
 - 拿掉只為預覽存在的 `ModelPreviewOverrideKJ`(329) 等節點；`MiniMaxChunkFeedForward`(401) 僅在 1080P 且單卡 VRAM < 28 GiB（如 L4）時啟用（480P／720P 與 A100 等大顯存卡自動旁路）
 - `VHS_VideoCombine` 換成內建 `CreateVideo` ＋ `SaveVideo`（存到 `output/H3Toybox/`）
-- 需要的外掛：T8 audio（Semantic Bridge）、SelfLift、H3 Motion Context；分塊 FFN 節點由 ① 從 `tools/h3_chunk_ffn.py` 複製
+- 需要的外掛：T8 audio（Semantic Bridge）、H3 Motion Context；分塊 FFN 節點由 ① 從 `tools/h3_chunk_ffn.py` 複製
 
 ## 進度與剩餘時間
 
 伺服器用標準庫自己連 ComfyUI 的 websocket，送件時帶同一個 client_id，就收得到那個 prompt 的 executing／progress 事件。
 
-- 階段：排隊 → 準備 → 低解析度採樣 → 高解析度採樣 → 解碼存檔 →（延伸）接回原片
-- 預估：採樣時用「已跑完的步」的中位數秒數外推；高解析度步還沒開始時，用歷史的高／低步數比換算
+- 階段：排隊 → 準備 → 採樣 → 解碼存檔 →（延伸）接回原片
+- 預估：採樣時用「已跑完的步」的中位數秒數外推；還沒開始採樣時用 `stats.json` 裡的每步秒數
 - 每次跑完把各階段時間（依像素×幀數正規化）以移動平均寫進 `stats.json`，越用越準
 
 ## ⚙ 设置
 
-改寫、生圖、短片規劃三個區塊都一樣：選 **💎 Gemini** 或 **🔌 OpenAI 相容接口**，各自填（接口地址、）API 密钥、模型，按「🔍 验证」。
+改寫、生圖、短片規劃三個區塊都一樣：選 **💎 Gemini** 或 **🔌 OpenAI 相容接口**，各自填接口地址、API 密钥、模型，按「🔍 验证」。
+
+- Gemini 的接口地址留空＝官方 `https://generativelanguage.googleapis.com/v1beta`；用中轉站時填它的地址，只填網域會自動補 `/v1beta`，貼到 `…/v1beta/models/…` 這類完整端點也會截回版本根目錄（`gemini_base()`）。請求仍帶 `x-goog-api-key`，中轉站要接受這個標頭。
 
 - 三個區塊的面板由 `app.js` 的 `buildProviderPanels()` 用同一個模板產生；「验证」都打同一個 `POST /api/test`（帶 `section`、`provider`）。
 - 改寫與規劃的驗證會送一句極短的對話並列出可用模型；生圖的驗證只列模型，不會真的生圖（不扣費）。
 - 金鑰存在 `secrets.json`（`H3TOYBOX_SECRETS` 指定的位置），不寫進 `config.json`。表單留空＝沿用已存的金鑰；按「清除」再保存會刪掉。生圖、規劃沒單獨填金鑰時沿用改寫的金鑰（清除過的就不沿用）。
-- `config.json` 只存設置頁會改的 `rewriter`、`image`、`agent`、`loras`，加上 ① 寫的機器路徑；其他都用 `server.py` 的預設值（例如快速模式的步數 `steps`）。舊版留下的其他鍵讀入時由 `migrate_config()` 丟掉。
+- `config.json` 只存設置頁會改的 `rewriter`、`image`、`agent`、`loras`，加上 ① 寫的機器路徑；其他都用 `server.py` 的預設值（例如延伸影片的 `extend`）。舊版留下的其他鍵讀入時由 `migrate_config()` 丟掉。
 
 ### ✨ 提示詞改寫
 
@@ -105,9 +105,14 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 - 規則只影響提示詞，不會自動改畫幅或採樣步數。未開啟改寫時，普通影片生成不套用導演規則。目前短片 Agent 也不傳送此選項。
 - 規則在 `directional_skills/product_ad/SKILL.md`。伺服器合併內建 Skill 與 `skills_dir`（T8 的導演目錄）；同名時優先使用內建版本。改規則後重跑 ① 更新，再按「改寫預覽」。
 
-## ⚡ 快速模式（預設開）
+## 🎞 採樣
 
-SelfLift 兩段採樣從 12 步（低 6＋高 6）降到 8 步（低 4＋高 4）。
+一般影片只有一種採樣：`WF.json` 的 `SamplerCustom`(397) 在全解析度跑 8 步，Euler（`KSamplerSelect` 255）配 beta57 排程（`BetaSamplingScheduler` 261，alpha 0.5、beta 0.7，等於 RES4LYF 的 beta57，不用裝它），cfg 1，影像位移 12、聲音位移 3。
+
+- 為什麼不用 simple：影像位移 12、8 步時，simple 的最後一步從 sigma 0.63 直接降到 0；beta57 是從 0.24，低噪聲段多了步數，細節比較長得出來。這也是 TurboFusion 作者建議的排程。
+- 為什麼不再先跑低解析度（SelfLift）：模型融合的是 8 步加速，SelfLift 讓全解析度只剩 4 步；換成 TurboFusion 後畫面偏糊，所以改成 8 步全在全解析度。拿掉後少裝一個節點組、少下載潛空間放大器。
+- 一般影片不掛 pika flex：TurboFusion 融合的 LightX2V Turbo-Fusion 已含 Pika Flex 0.4 與 turbo v4 0.4，LightX2V 說不要再疊它的組成 LoRA。常駐的只剩 MysticXXX，動作強度開啟時再加三個動作 LoRA。
+- 伺服器只改 seed（`noise_seed`），步數與排程都寫在 `WF.json`。
 
 ## 📁 素材庫資料夾
 

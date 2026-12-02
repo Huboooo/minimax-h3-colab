@@ -75,15 +75,15 @@ DEFAULT_CONFIG = {
         "video_frames": 8,
         # remote endpoints only: gemini = Google API; openai = any OpenAI-compatible server
         "provider": "gemini",
-        "gemini": {"api_key": "", "model": "gemini-3.8-flash"},
+        "gemini": {"base_url": "", "api_key": "", "model": "gemini-3.8-flash"},
         "openai": {"base_url": "", "api_key": "", "model": ""},
     },
-    # 快速模式 (default on): fewer SelfLift steps, half at low resolution and half at high
-    "steps": {"normal": [12, 6], "fast": [8, 4]},
     # LoRA node ids in WF.json. "drama" LoRAs always apply; "action" LoRAs apply only
     # when motion intensity is on, with strength = template strength * multiplier.
     "loras": {
-        "drama": ["53", "400"],  # no turbo LoRA: TriPRISM TurboFusion has LightX2V 8-step fused in
+        # No turbo_v4 and no pika flex: TurboFusion's baked LightX2V fusion already holds both at 0.4, and
+        # LightX2V says not to stack its component LoRAs on top
+        "drama": ["400"],
         "action": ["342", "344", "343"],
     },
     "intensity_multipliers": {"low": 0.6, "mid": 1.0, "high": 1.3},
@@ -92,7 +92,7 @@ DEFAULT_CONFIG = {
     # 🤖 短片 Agent: the planner that turns refs + one instruction into a segment contract
     "agent": {
         "provider": "gemini",
-        "gemini": {"api_key": "", "model": "gemini-3.5-flash-lite"},
+        "gemini": {"base_url": "", "api_key": "", "model": "gemini-3.5-flash-lite"},
         "openai": {"base_url": "", "api_key": "", "model": ""},
         "temperature": 0.6,
         "max_seconds": 60,
@@ -102,7 +102,7 @@ DEFAULT_CONFIG = {
     # 🖼 图片 tab: remote image APIs only. gemini = Gemini Interactions API; openai = OpenAI-compatible /images
     "image": {
         "provider": "gemini",
-        "gemini": {"api_key": "", "model": "gemini-nano-banana-2.1"},
+        "gemini": {"base_url": "", "api_key": "", "model": "gemini-nano-banana-2.1"},
         "openai": {"base_url": "https://api.openai.com/v1", "api_key": "", "model": "gpt-image-2.5-flare"},
     },
 }
@@ -178,7 +178,7 @@ def update_stats(sample, digits=3, *, count_run=False):
     """Fold measured times into stats.json as a moving average. With count_run, the first counted run
     replaces the built-in defaults instead of averaging with them."""
     with lock:
-        stats = load_json(STATS_PATH, DEFAULT_STATS)
+        stats = load_stats()
         fresh = count_run and not stats.get("runs")
         for k, v in sample.items():
             stats[k] = round(v if fresh or k not in stats else stats[k] * 0.6 + v * 0.4, digits)
@@ -498,10 +498,19 @@ class Monitor(threading.Thread):
 
 MONITOR = Monitor()
 
-# Defaults measured on an RTX 5090 at 1664x928, 124 frames, 6 low + 6 high SelfLift steps.
+# Defaults measured on an RTX 5090 at 1664x928, 124 frames; "step" is one full-resolution sampling step.
 REF_WORK = 1664 * 928 * 124
-DEFAULT_STATS = {"pre": 12.0, "low_step": 3.4, "high_step": 8.9, "transition": 1.6, "post": 16.0,
-                 "rewrite": 25.0, "runs": 0}
+DEFAULT_STATS = {"pre": 12.0, "step": 8.9, "post": 16.0, "rewrite": 25.0, "runs": 0}
+
+
+def load_stats():
+    """stats.json over the defaults. Files from the SelfLift era kept the full-resolution step as "high_step"."""
+    saved = load_json(STATS_PATH, {})
+    if "step" not in saved and "high_step" in saved:
+        saved["step"] = saved["high_step"]
+    for k in ("low_step", "high_step", "transition"):
+        saved.pop(k, None)
+    return {**DEFAULT_STATS, **saved}
 
 
 def work_of(job):
@@ -513,53 +522,33 @@ def scales(job):
     return r ** 1.0, r ** 1.25  # linear parts (load/decode), attention-ish parts (sampling)
 
 
-def sampler_steps(job):
-    total = int(job.get("steps", 12))
-    low = int(job.get("transition_step", 6))
-    return low, total - low
+def median(values):
+    return sorted(values)[len(values) // 2]
 
 
 def estimate(job, st, stats):
     """Returns (stage, percent 0-100, eta seconds or None)."""
     lin, att = scales(job)
-    n_low, n_high = sampler_steps(job)
-    pre = stats["pre"] * lin
-    low_step, high_step = stats["low_step"] * att, stats["high_step"] * att
+    n = int(job.get("steps", 8))
+    pre, step = stats["pre"] * lin, stats["step"] * att
     post = stats["post"] * lin + (12 if job.get("extend") else 0)
-    full = pre + n_low * low_step + stats["transition"] + n_high * high_step + post
     now = time.time()
     if not st or not st.get("started"):
-        return "queued", 0, full
+        return "queued", 0, pre + n * step + post
     elapsed = now - st["started"]
     steps = st["steps"]
     node = st.get("node")
-    if not steps:
-        if node in (N_DECODE, N_ADECODE) or (node and st["nodes_seen"].get(N_SAMPLER)):
-            remain = max(2.0, post - (now - (st["node_since"] or now)))
-            stage = "decode"
-        else:
-            remain = max(3.0, pre - elapsed) + n_low * low_step + stats["transition"] + n_high * high_step + post
-            stage = "prepare"
+    if node == N_SAMPLER and steps and steps[-1][1] < n:
+        if len(steps) > 1:  # measured seconds per step so far
+            step = median([steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))])
+        stage = "sample"
+        remain = max(0.0, (n - steps[-1][1]) * step - (now - steps[-1][0])) + post
+    elif steps or node in (N_DECODE, N_ADECODE) or (node and st["nodes_seen"].get(N_SAMPLER)):
+        stage = "decode"
+        remain = max(2.0, post - (now - (st["node_since"] or now)))
     else:
-        v = steps[-1][1]
-        durs = [steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))]
-        low_durs = [d for (t, s), d in zip(steps[1:], durs) if s <= n_low]
-        high_durs = [d for (t, s), d in zip(steps[1:], durs) if s > n_low + 1]
-        if low_durs:
-            low_step = sorted(low_durs)[len(low_durs) // 2]
-            high_step = low_step * stats["high_step"] / stats["low_step"]
-        if high_durs:
-            high_step = sorted(high_durs)[len(high_durs) // 2]
-        since = now - steps[-1][0]
-        if node == N_SAMPLER and v < n_low + n_high:
-            stage = "low" if v < n_low else "high"
-            if v < n_low:
-                remain = max(0.0, (n_low - v) * low_step - since) + stats["transition"] + n_high * high_step + post
-            else:
-                remain = max(0.0, (n_low + n_high - v) * high_step - since) + post
-        else:
-            stage = "decode"
-            remain = max(2.0, post - (now - (st["node_since"] or now)))
+        stage = "prepare"
+        remain = max(3.0, pre - elapsed) + n * step + post
     percent = max(1, min(99, int(100 * elapsed / (elapsed + remain))))
     return stage, percent, remain
 
@@ -570,17 +559,10 @@ def learn(job, st):
     if not st.get("started") or len(steps) < 3:
         return
     lin, att = scales(job)
-    n_low, n_high = sampler_steps(job)
-    first_step = steps[0][0]
-    durs = [(steps[i][1], steps[i][0] - steps[i - 1][0]) for i in range(1, len(steps))]
-    low = [d for s, d in durs if s <= n_low]
-    high = [d for s, d in durs if s > n_low + 1]
     end = st.get("finished") or time.time()
-    sample = {"pre": max(0.0, first_step - st["started"]) / lin, "post": max(0.0, end - steps[-1][0]) / lin}
-    if low:
-        sample["low_step"] = sorted(low)[len(low) // 2] / att
-    if high:
-        sample["high_step"] = sorted(high)[len(high) // 2] / att
+    sample = {"pre": max(0.0, steps[0][0] - st["started"]) / lin,
+              "step": median([steps[i][0] - steps[i - 1][0] for i in range(1, len(steps))]) / att,
+              "post": max(0.0, end - steps[-1][0]) / lin}
     if job.get("extend"):
         sample["post"] = max(0.0, sample["post"] - 12 / lin)
     update_stats(sample, count_run=True)
@@ -1056,6 +1038,16 @@ def http_json(url, payload=None, headers=None, timeout=600, retries=2, *, reader
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 
+def gemini_base(conf):
+    """The Gemini API root to call: the official one when no address is set, else a relay's. A relay may be
+    pasted as its host (…/v1beta is added), its version root, or one of its endpoints (cut back to the root)."""
+    base = (conf.get("base_url") or "").strip().rstrip("/")
+    if not base:
+        return GEMINI_BASE
+    m = re.match(r"(.*?/v\d+(?:alpha|beta)?\d*)(?:/.*)?$", base)
+    return m.group(1) if m else base + "/v1beta"
+
+
 def gemini_chat(gm, knobs, system, parts, max_tokens=None):
     """One Gemini generateContent turn: system text + interleaved text / image parts -> reply text."""
     if not gm.get("api_key"):
@@ -1068,7 +1060,7 @@ def gemini_chat(gm, knobs, system, parts, max_tokens=None):
                                     "maxOutputTokens": int(max_tokens or knobs["max_length"])}}
     if system:
         payload["system_instruction"] = {"parts": [{"text": system}]}
-    out = http_json(f"{GEMINI_BASE}/models/{urllib.parse.quote(model)}:generateContent", payload,
+    out = http_json(f"{gemini_base(gm)}/models/{urllib.parse.quote(model)}:generateContent", payload,
                     {"x-goog-api-key": gm["api_key"]})
     try:
         return "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"] if not p.get("thought")).strip()
@@ -1191,7 +1183,7 @@ def list_models(conf, provider, *, pictures=False):
     if provider == "gemini":
         if not conf.get("api_key"):
             raise ValueError("还没有填 Gemini API 密钥")
-        listed = http_json(f"{GEMINI_BASE}/models?pageSize=200", headers={"x-goog-api-key": conf["api_key"]},
+        listed = http_json(f"{gemini_base(conf)}/models?pageSize=200", headers={"x-goog-api-key": conf["api_key"]},
                            timeout=30).get("models", [])
         if pictures:
             return [m["name"].split("/", 1)[-1] for m in listed if "image" in m["name"] or "banana" in m["name"]]
@@ -1347,9 +1339,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
         wf[N_COND] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": node}
 
     wf[N_SECONDS]["inputs"]["value"] = float(req["seconds"])
-    total, low = cfg["steps"]["fast" if req.get("fast", True) else "normal"]
-    wf[N_SCHED]["inputs"]["steps"], wf[N_SAMPLER]["inputs"]["transition_step"] = int(total), int(low)
-    wf[N_SAMPLER]["inputs"]["seed"] = pick_seed(req.get("seed"))
+    seed = wf[N_SAMPLER]["inputs"]["noise_seed"] = pick_seed(req.get("seed"))
 
     images, audio = [N_DECODE, 0], [N_ADECODE, 0]
     if src_job:  # pin the source tail into the head of the clip, then cut the pinned frames off again
@@ -1379,7 +1369,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None):
             bypass(wf, node_id)
         else:
             node["inputs"]["strength_model"] = round(node["inputs"]["strength_model"] * mult, 4)
-    return wf, wf[N_SAMPLER]["inputs"]["seed"]
+    return wf, seed
 
 
 def save_job(job, previous_id=None):
@@ -1419,8 +1409,7 @@ def generate(cfg, req, *, attempt=None):
            "resolution": req["resolution"], "width": size[0], "height": size[1], "seconds": req["seconds"],
            "intensity": req.get("intensity", "off"), "skill": req.get("skill") or "", "tray": req.get("tray", []),
            "first_id": req.get("first_id"), "last_id": req.get("last_id"),
-           "fast": bool(req.get("fast", True)), "steps": wf[N_SCHED]["inputs"]["steps"],
-           "transition_step": wf[N_SAMPLER]["inputs"]["transition_step"]}
+           "steps": int(wf[N_SCHED]["inputs"]["steps"])}
     if src:
         job["extend"] = {"source_id": src["id"], "source_name": src["name"], "tail": src_job["tail_name"],
                          "has_audio": src.get("has_audio", False)}
@@ -1487,8 +1476,8 @@ def generate_dh(cfg, req):
     job = {"id": queue_prompt(cfg, wf), "created": time.time(), "status": "queued", "mode": "dh", "task": "DH",
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": "auto",
            "resolution": resolution, "width": round32(pw * scale), "height": round32(ph * scale), "seconds": seconds,
-           "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}], "fast": True,
-           "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "transition_step": 0}
+           "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}],
+           "steps": int(wf[N_SAMPLER]["inputs"]["steps"])}
     save_job(job)
     return job
 
@@ -1573,7 +1562,7 @@ def gemini_image(conf, prompt, refs, aspect, size):
     fmt = {"type": "image", "mime_type": "image/png", "image_size": size}
     if aspect:
         fmt["aspect_ratio"] = aspect
-    reply = http_json(f"{GEMINI_BASE}/interactions", {"model": model, "input": blocks, "response_format": fmt},
+    reply = http_json(f"{gemini_base(conf)}/interactions", {"model": model, "input": blocks, "response_format": fmt},
                       {"x-goog-api-key": conf["api_key"], "Api-Revision": GEMINI_IMAGE_REVISION}, timeout=300)
     found = []
     for step in reply.get("steps") or []:  # the final picture is in the model_output steps (thought steps hold drafts)
@@ -1759,7 +1748,7 @@ def _refresh_jobs(cfg):
             entry = history_entry(cfg, job["id"])
             if entry:
                 st = MONITOR.snapshot(job["id"])
-                if st and job.get("mode") != "dh":  # the single-pass 🗣 graph would skew SelfLift's timings
+                if st:
                     learn(job, st)
                 if entry["status"].get("status_str") == "error":
                     job.update(status="error", error=execution_error(entry))
@@ -1782,7 +1771,7 @@ def _refresh_jobs(cfg):
         for job in joins:
             JOINING_JOBS.add(job["id"])
             threading.Thread(target=join_worker, args=(cfg, dict(job)), daemon=True).start()
-    stats = load_json(STATS_PATH, DEFAULT_STATS)
+    stats = load_stats()
     for job in jobs:
         if job["status"] in ("queued", "running"):
             if job.get("mode") == "image":
@@ -2203,7 +2192,7 @@ def agent_worker(cfg, run_id, revise=None, *, resume=False):
                 tray.append({"id": prev_asset, "use_audio": True, "extend": True})
             req = {"mode": "ref", "prompt": segment_prompt(plan, k), "tray": tray, "seconds": seg["seconds"],
                    "aspect": run["aspect"], "resolution": run["resolution"], "intensity": run.get("intensity", "off"),
-                   "skill": run.get("skill", ""), "fast": True, "seed": None}
+                   "skill": run.get("skill", ""), "seed": None}
             checkpoint = segs[k]
             old_job = agent_segment_job(checkpoint) if resume else None
             saved_req = checkpoint.get("request")
@@ -2351,7 +2340,7 @@ def config_payload(cfg):
              for k, v in wf.items() if v["class_type"] == "LoraLoaderModelOnly"]
     return {"config": public_config(cfg), "skills": load_skills(cfg), "aspects": list(ASPECTS),
             "image_sizes": list(IMAGE_SIZES), "lora_nodes": loras,
-            "rewrite_seconds": load_json(STATS_PATH, DEFAULT_STATS)["rewrite"]}
+            "rewrite_seconds": load_stats()["rewrite"]}
 
 
 def comfy_status(cfg):

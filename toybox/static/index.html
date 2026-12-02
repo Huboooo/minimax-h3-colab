@@ -109,10 +109,6 @@
         <label>导演 Skill</label>
         <select id="skill"><option value="">不使用</option></select>
       </div>
-      <div class="opt" data-only="video" data-hide="dh">
-        <label>速度</label>
-        <label class="switch"><input id="fastMode" type="checkbox" checked><span></span> ⚡ 快速模式 <small class="hint" id="fastHint">8 步</small></label>
-      </div>
       <div class="opt" data-only="video">
         <label>Seed（空白＝随机）</label>
         <input id="seed" type="number" placeholder="随机">
@@ -151,50 +147,63 @@
   </section>
 </main>
 
-<!-- 设置：三个区块的 Gemini／OpenAI 面板内容由 app.js 的 buildProviderPanels() 按同一个模板生成 -->
+<!-- 设置：每个区块右上角选 Gemini／OpenAI，面板里的栏位由 app.js 的 buildProviderPanels() 按同一个模板生成 -->
 <dialog id="settings">
   <form method="dialog" class="settings-form">
     <div class="settings-head"><h2>⚙ 设置</h2><button value="cancel" class="pill small" title="关闭">✕</button></div>
     <div class="settings-body">
-      <fieldset data-section="rewriter" data-model-label="改写模型">
-        <legend>✨ 提示词改写</legend>
-        <div class="providers">
-          <label class="prov"><input type="radio" name="rewriterProvider" value="gemini"><span><b>💎 Gemini</b><small>Google Gemini API，需要密钥</small></span></label>
-          <label class="prov"><input type="radio" name="rewriterProvider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>OpenAI、OpenRouter、vLLM…</small></span></label>
+      <fieldset data-section="rewriter">
+        <div class="cfg-head">
+          <h3>✨ 提示词改写</h3>
+          <div class="providers">
+            <label class="prov"><input type="radio" name="rewriterProvider" value="gemini"><span>💎 Gemini</span></label>
+            <label class="prov"><input type="radio" name="rewriterProvider" value="openai"><span>🔌 OpenAI 兼容</span></label>
+          </div>
         </div>
         <div class="prov-panel" data-panel="gemini"></div>
-        <div class="prov-panel" data-panel="openai"></div>
-        <div class="grid2">
-          <label>温度 <input id="cfgTemp" type="number" min="0.05" max="2" step="0.05"></label>
-          <label>top_p <input id="cfgTopP" type="number" min="0.05" max="1" step="0.05"></label>
-          <label>参考图边长 <input id="cfgSide" type="number" min="256" max="2048" step="64"></label>
-          <label>最大输出长度（token） <input id="cfgMaxLen" type="number" min="512" step="512"></label>
-        </div>
+        <div class="prov-panel" data-panel="openai" data-hint="OpenAI、OpenRouter、vLLM 等 /chat/completions 接口"></div>
+        <details class="adv">
+          <summary>高级参数</summary>
+          <div class="adv-grid">
+            <label>温度 <input id="cfgTemp" type="number" min="0.05" max="2" step="0.05"></label>
+            <label>top_p <input id="cfgTopP" type="number" min="0.05" max="1" step="0.05"></label>
+            <label>参考图边长 <input id="cfgSide" type="number" min="256" max="2048" step="64"></label>
+            <label>最大输出（token） <input id="cfgMaxLen" type="number" min="512" step="512"></label>
+          </div>
+        </details>
       </fieldset>
-      <fieldset data-section="image" data-model-label="生图模型">
-        <legend>🖼 生图 API</legend>
-        <div class="providers">
-          <label class="prov"><input type="radio" name="imageProvider" value="gemini"><span><b>💎 Gemini</b><small>Nano Banana 系列；没单独填密钥时沿用改写的密钥</small></span></label>
-          <label class="prov"><input type="radio" name="imageProvider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>/images/generations 与 /images/edits</small></span></label>
+      <fieldset data-section="image">
+        <div class="cfg-head">
+          <h3>🖼 生图</h3>
+          <div class="providers">
+            <label class="prov"><input type="radio" name="imageProvider" value="gemini"><span>💎 Gemini</span></label>
+            <label class="prov"><input type="radio" name="imageProvider" value="openai"><span>🔌 OpenAI 兼容</span></label>
+          </div>
         </div>
-        <div class="prov-panel" data-panel="gemini"></div>
-        <div class="prov-panel" data-panel="openai"></div>
-        <p class="hint">验证只列出模型、确认密钥可用，不会真的生成图片（不扣费）。</p>
+        <div class="prov-panel" data-panel="gemini" data-hint="Nano Banana 系列；密钥留空时沿用改写的密钥。验证只列模型，不会生图、不扣费"></div>
+        <div class="prov-panel" data-panel="openai" data-hint="/images/generations 与 /images/edits。验证只列模型，不会生图、不扣费"></div>
       </fieldset>
-      <fieldset data-section="agent" data-model-label="规划模型">
-        <legend>🤖 短片 Agent・整片规划</legend>
-        <div class="providers">
-          <label class="prov"><input type="radio" name="agentProvider" value="gemini"><span><b>💎 Gemini</b><small>没单独填密钥时沿用改写的密钥</small></span></label>
-          <label class="prov"><input type="radio" name="agentProvider" value="openai"><span><b>🔌 OpenAI 兼容接口</b><small>可开流式传输看规划进度</small></span></label>
+      <fieldset data-section="agent">
+        <div class="cfg-head">
+          <h3>🤖 短片 Agent・整片规划</h3>
+          <div class="providers">
+            <label class="prov"><input type="radio" name="agentProvider" value="gemini"><span>💎 Gemini</span></label>
+            <label class="prov"><input type="radio" name="agentProvider" value="openai"><span>🔌 OpenAI 兼容</span></label>
+          </div>
         </div>
-        <div class="prov-panel" data-panel="gemini"></div>
+        <div class="prov-panel" data-panel="gemini" data-hint="密钥留空时沿用改写的密钥"></div>
         <div class="prov-panel" data-panel="openai">
-          <label class="switch"><input id="cfgAgentStream" type="checkbox"><span></span> 规划使用 SSE 流式传输</label>
+          <label class="switch"><input id="cfgAgentStream" type="checkbox"><span></span> 用 SSE 流式传输，看得到规划进度</label>
         </div>
-        <label>规划输出上限（token） <input id="cfgAgentMaxTokens" type="number" min="1" step="1" required></label>
+        <details class="adv">
+          <summary>高级参数</summary>
+          <div class="adv-grid">
+            <label>规划输出上限（token） <input id="cfgAgentMaxTokens" type="number" min="1" step="1"></label>
+          </div>
+        </details>
       </fieldset>
       <fieldset>
-        <legend>🎛 LoRA 分组（关闭动作强度时只应用“文戏”）</legend>
+        <div class="cfg-head"><h3>🎛 LoRA 分组</h3><span class="hint">动作强度为“关”时只应用文戏 LoRA</span></div>
         <div id="cfgLoras"></div>
       </fieldset>
     </div>

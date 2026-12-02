@@ -45,22 +45,6 @@
       "ver": "0.30.1"
     }
   },
-  "53": {
-    "inputs": {
-      "lora_name": "pika_h3_flex_ref2va_v1_bf16.safetensors",
-      "strength_model": 1.0,
-      "model": [
-        "192",
-        0
-      ]
-    },
-    "class_type": "LoraLoaderModelOnly",
-    "_meta": {
-      "title": "LoraLoaderModelOnly",
-      "cnr_id": "comfy-core",
-      "ver": "0.40.0"
-    }
-  },
   "192": {
     "inputs": {
       "unet_name": "Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors",
@@ -161,17 +145,17 @@
   },
   "261": {
     "inputs": {
-      "scheduler": "simple",
-      "steps": 12,
-      "denoise": 1,
       "model": [
         "329",
         0
-      ]
+      ],
+      "steps": 8,
+      "alpha": 0.5,
+      "beta": 0.7
     },
-    "class_type": "BasicScheduler",
+    "class_type": "BetaSamplingScheduler",
     "_meta": {
-      "title": "BasicScheduler",
+      "title": "BetaSamplingScheduler (beta57)",
       "cnr_id": "comfy-core",
       "ver": "0.40.0"
     }
@@ -386,16 +370,9 @@
   },
   "397": {
     "inputs": {
-      "seed": 245412848694760,
+      "add_noise": true,
+      "noise_seed": 245412848694760,
       "cfg": 1,
-      "transition_step": 6,
-      "lowres_scale": 0.6000000000000001,
-      "rho": 0,
-      "w_min": 0.5,
-      "w_max": 1,
-      "upscaler_model": "minimax_h3_latent_upscaler_3d_fp16_V2.safetensors",
-      "highres_tiling": false,
-      "upscaler_unload": true,
       "model": [
         "329",
         0
@@ -408,14 +385,6 @@
         "328",
         0
       ],
-      "vae": [
-        "36",
-        0
-      ],
-      "latent_image": [
-        "265",
-        1
-      ],
       "sampler": [
         "255",
         0
@@ -423,13 +392,17 @@
       "sigmas": [
         "261",
         0
+      ],
+      "latent_image": [
+        "265",
+        1
       ]
     },
-    "class_type": "SelfLiftH3Sampler",
+    "class_type": "SamplerCustom",
     "_meta": {
-      "title": "SelfLift Progressive Sampler (MiniMax H3)",
-      "aux_id": "facok/comfyui-SelfLift",
-      "ver": "835c3cf7919410f71f414688f049c6ca497789d0"
+      "title": "SamplerCustom",
+      "cnr_id": "comfy-core",
+      "ver": "0.40.0"
     }
   },
   "400": {
@@ -437,7 +410,7 @@
       "lora_name": "MysticXXX_MMH3-V2.safetensors",
       "strength_model": 0.3500000000000001,
       "model": [
-        "53",
+        "192",
         0
       ]
     },

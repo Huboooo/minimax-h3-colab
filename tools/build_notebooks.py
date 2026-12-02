@@ -25,7 +25,7 @@ TOYBOX = [
 
 | 格 | 什麼時候跑 |
 |---|---|
-| ① 一鍵部署 | 每次開機跑一次：檢查 GPU → 掛雲端硬碟 → 安裝 → 下載模型（約 41 GB）→ 啟動 → 出現網頁連結。**重跑 ① 就是更新程式並重啟**，已裝、已下載的會跳過 |
+| ① 一鍵部署 | 每次開機跑一次：檢查 GPU → 掛雲端硬碟 → 安裝 → 下載模型（約 38 GB）→ 啟動 → 出現網頁連結。**重跑 ① 就是更新程式並重啟**，已裝、已下載的會跳過 |
 | ② 重新打開網頁 | 連結失效或分頁關掉時 |
 | ③（可選）cloudflare 網址 | 瀏覽器登入的 Google 帳號和 Colab 不同時 |
 | 🔍 看紀錄 | 出問題時 |
@@ -41,12 +41,12 @@ TOYBOX = [
 - 🖼 **圖片**：Gemini（Nano Banana）或 OpenAI 相容的生圖 API，文生圖或拿最多 9 張圖做編輯；畫好按「🎬 變成影片」當首幀
 - 🤖 **短片 Agent**：一句話規劃成多段短片，中斷後可以繼續、做好後可以用一句話修改
 - ✨ **提示詞改寫**：把中文描述擴寫成 H3 規格的英文提示詞；導演 Skill 可選「產品廣告｜豎屏快節奏」等
-- ⚡ **快速模式**（預設開）：8 步出片；關掉是 12 步
+- 🎞 **採樣**：一律全解析度 8 步（Euler＋beta57，照 TurboFusion 模型作者的建議）
 - 📁 **素材庫資料夾**：把圖片、影片、聲音拖進資料夾整理
 
 **Hugging Face 權杖（建議）**：左側欄「🔑 密鑰」新增 `HF_TOKEN`（請用**唯讀**權杖），並開啟「筆記本存取權」。
 
-模型：`Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，LightX2V 8 步加速已融合）＋官方 Qwen3-VL 文字編碼器與 VAE；其他 LoRA、語意橋與潛空間放大器鏡像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁）。授權依照各來源模型。
+模型：`Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion`（int8，LightX2V Turbo-Fusion 已融合，其中含 Pika Flex 與 turbo v4）＋官方 Qwen3-VL 文字編碼器與 VAE；其他 LoRA 與語意橋鏡像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁）。授權依照各來源模型。
 
 最新版：<https://github.com/Huboooo/minimax-h3-colab>"""),
     code("""#@title ① 一鍵部署（可以重跑：已裝、已下載的會跳過，程式會更新，ComfyUI 與 H3 Toybox 會重啟）
@@ -110,7 +110,7 @@ if tuple(int(x) for x in cap.split('.')) < (8, 0):
 if int(drv.split('.')[0]) < 580:
     raise RuntimeError(f'驅動 {drv} 不支援 CUDA 13（需要 580 以上）。請換一台執行階段再試。')
 if free < 56 and not (COMFY / 'models' / 'diffusion_models' / UNET).is_file():
-    raise RuntimeError('磁碟剩不到 56 GiB，放不下約 41 GB 的模型。請換一台執行階段。')
+    raise RuntimeError('磁碟剩不到 56 GiB，放不下約 38 GB 的模型。請換一台執行階段。')
 
 # ---- 2/5 雲端硬碟（授權視窗在長時間下載之前跳出）與 HF 權杖
 DATA = Path('/content/h3toybox_data')
@@ -129,12 +129,11 @@ except Exception:
     hf = '沒有 HF_TOKEN，匿名下載（人多時可能被限速）'
 step(f'2/5 作品存放：{DATA}｜{hf}')
 
-# ---- 3/5 安裝／更新：ComfyUI、3 個節點組、導演 Skill、H3 Toybox
+# ---- 3/5 安裝／更新：ComfyUI、2 個節點組、導演 Skill、H3 Toybox
 step('3/5 安裝／更新程式…')
 clone('https://github.com/Comfy-Org/ComfyUI.git', COMFY)
 NODES = {
     'minimax-h3-audio-t8': 'https://github.com/T8mars/comfyui-minimax-h3-audio-T8',           # 語意橋 Semantic Bridge
-    'comfyui-SelfLift': 'https://github.com/facok/comfyui-SelfLift',                         # 低解析度→潛空間放大→高解析度
     'ComfyUI-H3-Motion-Context': 'https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context',  # 延伸影片（氣鎖）
 }
 for name, url in NODES.items():
@@ -162,15 +161,13 @@ FILES = [  # (repo, 檔案, 放到 models/ 底下的哪裡)
     ('Comfy-Org/MiniMax-H3', 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'text_encoders'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_video_vae_int8_convrot.safetensors', 'vae'),
     ('Comfy-Org/MiniMax-H3', 'vae/minimax_h3_audio_vae_fp32.safetensors', 'vae'),
-    ('Comfy-Org/MiniMax-H3', 'loras/pika_h3_flex_ref2va_v1_bf16.safetensors', 'loras'),  # 影片與 32×32 TTS 共用
 ] + [(ASSETS, f, str(Path(f).parent)) for f in [
-    # 不下載 turbo 加速 LoRA：TurboFusion 已融合 LightX2V 8 步加速
+    # 不下載 pika flex 與 turbo_v4：TurboFusion 融合的 LightX2V Turbo-Fusion 已含兩者（各 0.4），官方說不要再疊
     'loras/MysticXXX_MMH3-V2.safetensors',
     'loras/H3_Combat_V2.safetensors',
     'loras/Motion_Repair.safetensors',
     'loras/H3_SPEED_slider.safetensors',
     'semantic_bridge/t8_compat/BUNNY_H3_ActionLogic_Bridge_V1_T8_Compat.safetensors',
-    'latent_upscale_models/minimax_h3_latent_upscaler_3d_fp16_V2.safetensors',
 ]]
 missing = [f for f in FILES if not (COMFY / 'models' / f[2] / Path(f[1]).name).is_file()]
 step(f'4/5 模型：{len(FILES) - len(missing)}/{len(FILES)} 已就緒' + (f'，下載其餘 {len(missing)} 個…' if missing else ''))
@@ -253,7 +250,7 @@ print(subprocess.run(['free', '-g'], capture_output=True, text=True).stdout)
 print('---- 安裝（/content/h3_setup.log）----')
 print(tail('/content/h3_setup.log', 1500))
 print('---- ComfyUI（/content/comfyui.log，只列重點）----')
-keys = ('error', 'Error', 'Traceback', 'out of memory', 'SelfLift timing] high_resolution total', 'Prompt executed', 'IMPORT FAILED')
+keys = ('error', 'Error', 'Traceback', 'out of memory', 'Prompt executed', 'IMPORT FAILED')
 print('\\n'.join(l for l in tail('/content/comfyui.log', 10**7).splitlines() if any(k in l for k in keys))[-4000:])
 print('---- H3 Toybox（/content/toybox.log）----')
 print(tail('/content/toybox.log'))

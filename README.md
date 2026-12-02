@@ -13,7 +13,7 @@
 
 | 筆記本 | 用途 | 開啟 |
 |---|---|---|
-| **H3_Toybox** 🧸 | 網頁前端：參考生成／首尾幀／純文字／🗣 數字人／延伸影片；🖼 生圖（API）；🤖 短片 Agent；✨ 提示詞改寫（API）。ComfyUI 只在背景當引擎，約 41 GB 模型 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Huboooo/minimax-h3-colab/blob/main/H3_Toybox.ipynb) |
+| **H3_Toybox** 🧸 | 網頁前端：參考生成／首尾幀／純文字／🗣 數字人／延伸影片；🖼 生圖（API）；🤖 短片 Agent；✨ 提示詞改寫（API）。ComfyUI 只在背景當引擎，約 38 GB 模型 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Huboooo/minimax-h3-colab/blob/main/H3_Toybox.ipynb) |
 
 > 一律從上面的按鈕開啟：筆記本改版只要更新這個 repo，按鈕永遠開到最新版，不必再傳新的分享網址。
 
@@ -35,7 +35,7 @@
    ![Colab 首頁](docs/images/01_colab_home.png)
    ![從 GitHub 開啟](docs/images/02_open_from_github.png)
 
-2. 只要跑 **① 一鍵部署**：檢查 GPU 與驅動（不符合就停下、什麼都不裝）→ 掛雲端硬碟（第一次跳出授權視窗，按同意）→ 安裝 ComfyUI、3 個節點組與 H3 Toybox → 下載約 41 GB 的影片模型 → 背景啟動 → 出現網頁連結。連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
+2. 只要跑 **① 一鍵部署**：檢查 GPU 與驅動（不符合就停下、什麼都不裝）→ 掛雲端硬碟（第一次跳出授權視窗，按同意）→ 安裝 ComfyUI、2 個節點組與 H3 Toybox → 下載約 38 GB 的影片模型 → 背景啟動 → 出現網頁連結。連結顯示成 `localhost` 也沒關係，**直接點它**。作品預設存到「我的雲端硬碟/H3Toybox」。
    - **重跑 ① 就是更新程式並重啟**：已裝的、已下載的模型會跳過。
    - **②** 連結失效或分頁關掉時，重新打開網頁。
    - **③（可選）** 瀏覽器登入的 Google 帳號和 Colab 不同時，改用 cloudflare 網址。⚠️ 網址沒有密碼，拿到的人都能用你的 GPU，不要貼到公開的地方。
@@ -57,7 +57,7 @@
 
 詳細說明在 [`toybox/README.md`](toybox/README.md)。
 
-## 模型（① 會下載，約 41 GB）
+## 模型（① 會下載，約 38 GB）
 
 | 檔案 | 來源 | 大小 |
 |---|---|---|
@@ -65,10 +65,9 @@
 | `qwen3vl_32b_minimax_h3_nvfp4_awq` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | 14.6 GB |
 | `minimax_h3_video_vae_int8_convrot` | Comfy-Org/MiniMax-H3 | 2.6 GB |
 | `minimax_h3_audio_vae_fp32` | Comfy-Org/MiniMax-H3 | 0.6 GB |
-| `pika_h3_flex_ref2va_v1_bf16`（LoRA） | Comfy-Org/MiniMax-H3 | 1.8 GB |
-| 風格／動作 LoRA、語意橋、潛空間放大器 | [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁） | 約 1.2 GB |
+| 風格／動作 LoRA、語意橋 | [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各檔來源見該頁） | 約 0.7 GB |
 
-主模型是 TriPRISM TurboFusion int8（Sulphur-3、10Eros-Max、Singularity V2 三方合併，LightX2V 8 步加速與寫實 LoRA 已融合），所以不再另掛 turbo_v4 加速 LoRA。照模型頁建議用 Euler 8 步、影像位移 12、聲音位移 3。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。
+主模型是 TriPRISM TurboFusion int8（Sulphur-3、10Eros-Max、Singularity V2 三方合併，LightX2V Turbo-Fusion 與寫實 LoRA 已融合）。LightX2V Turbo-Fusion 本身就含 Pika Flex 0.4 和 turbo v4 0.4，官方說不要再疊這些 LoRA，所以不再另掛 pika flex 與 turbo_v4。一般影片一律全解析度 Euler 8 步、影像位移 12、聲音位移 3，排程用模型作者建議的 beta57。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。
 
 ## 踩過的坑（筆記本裡已處理）
 
@@ -86,6 +85,6 @@
 python tools/build_notebooks.py
 ```
 
-- `toybox/WF.json`：一般影片（SelfLift 兩段採樣）的工作流範本
+- `toybox/WF.json`：一般影片（全解析度單次採樣，Euler＋beta57 8 步）的工作流範本
 - `toybox/DH.json`：🗣 數字人的工作流範本（原數字人筆記本的單次採樣流程）
 - `toybox/tests/`：`python -m unittest discover -s toybox/tests`

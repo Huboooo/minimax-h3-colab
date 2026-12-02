@@ -368,7 +368,7 @@ function requestBody() {
     image_size: state.imageSize,
     first_id: state.mode === "frames" ? state.first : null, last_id: state.mode === "frames" ? state.last : null,
     seconds: +$("#seconds").value, aspect: state.aspect, resolution: state.resolution, intensity: state.intensity,
-    skill: $("#skill").value, seed: $("#seed").value === "" ? null : +$("#seed").value, fast: $("#fastMode").checked,
+    skill: $("#skill").value, seed: $("#seed").value === "" ? null : +$("#seed").value,
   };
 }
 // what the rewritten prompt depends on: when it changes, generating rewrites again
@@ -460,8 +460,8 @@ async function doGenerate() {
 // ------------------------------------------------------------ jobs
 const STATUS = { queued: "排队中", running: "生成中", joining: "接回原片", done: "完成", error: "失败" };
 const STAGE = {
-  queued: "排队等 ComfyUI 有空…", prepare: "准备素材、加载模型", draw: "一笔一笔画出来", low: "先画出低分辨率的动作与构图",
-  high: "长出高分辨率的细节", decode: "解码画面与声音、存档", join: "把新片段接回原片",
+  queued: "排队等 ComfyUI 有空…", prepare: "准备素材、加载模型", draw: "一笔一笔画出来", sample: "一步一步画出画面与声音",
+  decode: "解码画面与声音、存档", join: "把新片段接回原片",
 };
 const INTENSITY = { off: "文戏", low: "动作·低", mid: "动作·中", high: "动作·高" };
 
@@ -487,7 +487,7 @@ function jobMedia(j) {
     return `<div class="stage err"><img src="static/img/oops.png" alt=""><div class="slabel">哎呀，这次没做出来</div></div>`;
   }
   const p = j.progress || { stage: "queued", percent: 0 };
-  const color = p.stage === "high" ? "blue" : p.stage === "decode" || p.stage === "join" ? "green" : "";
+  const color = p.stage === "sample" ? "blue" : p.stage === "decode" || p.stage === "join" ? "green" : "";
   return `<div class="stage run"><img src="static/img/mascot.png" alt="">
     <div class="slabel">${STAGE[p.stage] || "生成中"}</div>
     <div class="bar ${color}"><i style="width:${p.percent}%"></i></div>
@@ -721,16 +721,17 @@ const settingsSection = name => $(`#settings fieldset[data-section=${name}]`);
 // One template for every Gemini / OpenAI panel: (address,) key, model with suggestions, then 🔍 验证 last,
 // after any section-specific fields the HTML already holds.
 function buildProviderPanels() {
+  const row = (label, control) => `<label class="row"><span class="row-label">${label}</span><span class="row-ctl">${control}</span></label>`;
   for (const panel of document.querySelectorAll("#settings .prov-panel")) {
     const fieldset = panel.closest("fieldset"), provider = panel.dataset.panel;
     const list = `models-${fieldset.dataset.section}-${provider}`;
+    const url = provider === "openai" ? "例：https://api.openai.com/v1" : "留空＝官方地址；用中转站时填它的地址";
     panel.insertAdjacentHTML("afterbegin",
-      (provider === "openai" ? `<label>接口地址 <input data-base-url type="text" placeholder="例：https://api.openai.com/v1"></label>` : "") +
-      `<label>API 密钥 <span class="key-row"><input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button></span></label>
-       <label>${fieldset.dataset.modelLabel}（可从列表选，也可以自己输入）<input data-model type="text" list="${list}"></label>
-       <datalist id="${list}"></datalist>`);
-    panel.insertAdjacentHTML("beforeend",
-      `<div class="verify"><button type="button" class="pill small blue" data-verify>🔍 验证</button><span class="vres" aria-live="polite"></span></div>`);
+      (panel.dataset.hint ? `<p class="hint">${panel.dataset.hint}</p>` : "") +
+      row("接口地址", `<input data-base-url type="text" placeholder="${url}">`) +
+      row("API 密钥", `<input data-api-key type="password" autocomplete="off"><button type="button" class="pill small" data-clear-key>清除</button>`) +
+      row("模型", `<input data-model type="text" list="${list}" placeholder="可从列表选，也可以自己输入"><button type="button" class="pill small blue" data-verify>🔍 验证</button>`) +
+      `<span class="vres" aria-live="polite"></span><datalist id="${list}"></datalist>`);
   }
 }
 
@@ -957,7 +958,6 @@ function bindEditor() {
     $(id).addEventListener("click", e => { if (e.target.dataset.v) { state[key] = e.target.dataset.v; syncSegs(); } });
   $("#seconds").addEventListener("input", e => { $("#secondsVal").textContent = e.target.value; markStale(); });
   $("#skill").addEventListener("change", markStale);
-  $("#fastMode").addEventListener("change", e => ($("#fastHint").textContent = e.target.checked ? "8 步" : "12 步"));
   $("#btnRewrite").addEventListener("click", safe(doRewrite));
   $("#btnGenerate").addEventListener("click", doGenerate);
 }
