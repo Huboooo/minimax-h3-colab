@@ -49,13 +49,14 @@ async function api(path, body, raw) {
 // run an async action and show its error as a toast
 const safe = fn => (...args) => Promise.resolve().then(() => fn(...args)).catch(e => toast(e.message, true));
 
-function toast(msg, isError) {
+// sticky: stays up until the next toast (progress that must not vanish mid-upload)
+function toast(msg, isError, sticky) {
   const t = $("#toast");
   t.textContent = msg;
   t.className = "toast" + (isError ? " error" : "");
   t.hidden = false;
   clearTimeout(timers.toast);
-  timers.toast = setTimeout(() => (t.hidden = true), isError ? 7000 : 2800);
+  if (!sticky) timers.toast = setTimeout(() => (t.hidden = true), isError ? 7000 : 2800);
 }
 
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -144,48 +145,68 @@ async function folderAction(body) {
 }
 
 // Files go up in 1 MB pieces (like Colab's own uploader): one big request through Colab's port proxy can
-// stall with no answer; a piece that takes too long is retried, and the toast shows how far it got.
+// stall with no answer; a piece that takes too long is retried. XHR (not fetch) so the percentage moves while
+// a piece is still on its way, and the message stays up for the whole upload.
 const UPLOAD_PIECE = 1 << 20, PIECE_TIMEOUT = 60000, PIECE_TRIES = 3;
 
-async function uploadPiece(headers, body) {
+function sendPiece(headers, body, onBytes) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "api/upload");
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.timeout = PIECE_TIMEOUT;
+    xhr.upload.onprogress = e => onBytes(e.loaded);
+    xhr.onload = () => {
+      let data;
+      try { data = JSON.parse(xhr.responseText); } catch { data = { error: `服务器没有返回数据（${xhr.status} ${xhr.statusText}）` }; }
+      if (xhr.status >= 200 && xhr.status < 300 && !data.error) return resolve(data);
+      // 4xx is the server saying no (wrong type, broken order): retrying would not help
+      reject(Object.assign(new Error(data.error || xhr.statusText), { fatal: xhr.status >= 400 && xhr.status < 500 }));
+    };
+    xhr.onerror = () => reject(new Error("网络连接中断"));
+    xhr.ontimeout = () => reject(new Error("连接超时，网络太慢或 Colab 连线断了"));
+    xhr.send(body);
+  });
+}
+
+async function uploadPiece(headers, body, onBytes) {
   for (let attempt = 1; ; attempt++) {
-    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), PIECE_TIMEOUT);
     try {
-      const r = await fetch("api/upload", { method: "POST", body, headers, signal: ctl.signal });
-      const data = await r.json().catch(() => ({ error: `服务器没有返回数据（${r.status} ${r.statusText}）` }));
-      if (!r.ok || data.error) throw Object.assign(new Error(data.error || r.statusText), { fatal: r.ok || r.status < 500 });
-      return data;
+      return await sendPiece(headers, body, onBytes);
     } catch (e) {
-      if (e.fatal || attempt >= PIECE_TRIES) throw e.name === "AbortError" ? new Error("连接超时，网络太慢或 Colab 连线断了") : e;
+      if (e.fatal || attempt >= PIECE_TRIES) throw e;
+      onBytes(0);
       await new Promise(res => setTimeout(res, 1000 * attempt));
-    } finally { clearTimeout(timer); }
+    }
   }
 }
 
-async function uploadFile(f) {
+async function uploadFile(f, label) {
   if (!f.size) throw new Error("文件是空的");
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   const base = { "X-Filename": encodeURIComponent(f.name), "X-Folder": state.folder || "", "X-Upload-Id": id,
                  "X-Total": String(f.size), "Content-Type": "application/octet-stream" };
+  const show = sent => toast(`上传中：${label} ${Math.min(99, Math.floor(sent / f.size * 100))}%`, false, true);
+  show(0);
   for (let offset = 0; ; offset += UPLOAD_PIECE) {
     const piece = f.slice(offset, offset + UPLOAD_PIECE);
-    const reply = await uploadPiece({ ...base, "X-Offset": String(offset) }, piece);
+    const reply = await uploadPiece({ ...base, "X-Offset": String(offset) }, piece, bytes => show(offset + bytes));
     if (reply.id) return reply;  // the last piece comes back as the library item
-    toast(`上传中：${f.name} ${Math.round(reply.received / f.size * 100)}%`);
   }
 }
 
 async function uploadFiles(files) {
-  let done = 0;
-  for (const f of files) {
+  let done = 0, failed = 0;
+  for (const [i, f] of files.entries()) {
+    const label = files.length > 1 ? `${f.name}（${i + 1}/${files.length}）` : f.name;
     try {
-      toast(`上传中：${f.name}`);
-      state.library.unshift(await uploadFile(f));
+      state.library.unshift(await uploadFile(f, label));
       done++;
       renderLibrary();
-    } catch (e) { toast(`${f.name} 上传失败：${e.message}`, true); }
+    } catch (e) { failed++; toast(`${f.name} 上传失败：${e.message}`, true); }
   }
-  if (done) toast(done > 1 ? `上传完成 ✨（${done} 个）` : "上传完成 ✨");
+  if (done && !failed) toast(done > 1 ? `上传完成 ✨（${done} 个）` : "上传完成 ✨");
+  else if (done) toast(`上传完成 ${done} 个，失败 ${failed} 个`, true);
 }
 
 // ------------------------------------------------------------ tray + labels
