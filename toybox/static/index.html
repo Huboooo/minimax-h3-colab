@@ -96,6 +96,12 @@
         <small class="hint" id="profileHint"></small>
       </div>
       <div class="opt" data-only="video agent">
+        <label>注意力 <span class="tip" title="稀疏：只算重要的注意力块，1080P 长视频快好几倍，细节可能略少；完整：每一块都算，最细也最慢（大显存卡才能用）。自动＝照生产模式的默认">?</span> <small class="hint" id="attnNote"></small></label>
+        <div class="seg" id="attnSeg">
+          <button data-v="auto" class="active">自动</button><button data-v="sparse">稀疏（快）</button><button data-v="dense">完整（细）</button>
+        </div>
+      </div>
+      <div class="opt" data-only="video agent">
         <label>分辨率</label>
         <div class="seg" id="resSeg">
           <button data-v="480P">480P</button><button data-v="720P" class="active">720P</button><button data-v="1080P">1080P</button>

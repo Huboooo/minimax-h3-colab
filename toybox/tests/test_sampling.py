@@ -15,7 +15,7 @@ NAMES = {"DEFAULT_CONFIG", "N_COND", "N_SAMPLER", "N_SCHED", "N_BRIDGE", "N_CHUN
          "N_CLIP", "N_SECONDS", "N_DECODE", "N_ADECODE", "N_PREVIEW", "PREVIEW_ONLY", "FPS",
          "DEFAULT_STATS", "REF_WORK", "STATS_SHARED", "LOW_RATIO"}
 FUNCTIONS = {"pick_seed", "build_generate", "load_stats", "update_stats", "work_of", "scales", "median", "estimate",
-             "low_steps", "split_durations", "learn", "run_seconds"}
+             "low_steps", "split_durations", "learn", "run_seconds", "attention_choice"}
 
 
 def wanted(node):
@@ -135,6 +135,16 @@ class TimingTest(unittest.TestCase):
         self.assertAlmostEqual(eta, stats["pre"] + 4 * step * scope["LOW_RATIO"] + 4 * step + stats["post"], places=3)
         # 🗣 数字人 samples one pass even in classic mode
         self.assertEqual(scope["low_steps"](dict(job, mode="dh")), 0)
+
+    def test_overridden_attention_is_timed_apart(self):
+        stats = dict(scope["DEFAULT_STATS"], step_turbofusion=40.0, **{"step_turbofusion+sparse": 6.0})
+        eta = lambda job: scope["estimate"](job, None, stats)[2]
+        base = dict(self.JOB, profile="turbofusion")
+        self.assertAlmostEqual(eta(base) - eta(dict(base, timing="turbofusion+sparse")), 8 * (40.0 - 6.0), places=3)
+        now = time.time()
+        st = {"started": now - 100, "finished": now - 30, "steps": [(now - 90 + 5 * i, i + 1) for i in range(8)]}
+        scope["learn"](dict(base, timing="turbofusion+sparse"), st, "G4")
+        self.assertEqual(saved_stats["gpus"]["G4"], {"pre": 10.0, "post": 25.0, "step_turbofusion+sparse": 5.0})
 
     def test_learn_splits_selflift_steps(self):
         now = time.time()

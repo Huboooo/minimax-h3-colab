@@ -84,14 +84,23 @@ def blackwell(gpu):
         return False
 
 
-def spec(pid, gpu=None):
-    """A mode resolved for this card: the files it loads and the graph switches it needs."""
+def small_card(gpu):
+    return float((gpu or {}).get("vram_gib") or 0) < SMALL_GPU_GIB
+
+
+def spec(pid, gpu=None, sparse=None):
+    """A mode resolved for this card: the files it loads and the graph switches it needs. sparse (True/False)
+    overrides the mode's block-sparse attention, except that a small card always keeps it on: dense attention
+    at 720P/1080P does not fit there. p["sparse_default"] is what the mode would use on this card by itself."""
     if pid not in PROFILES:
         raise ValueError(f"未知的生产模式：{pid}")
     p = dict(PROFILES[pid], id=pid)
-    small = float((gpu or {}).get("vram_gib") or 0) < SMALL_GPU_GIB
+    small = small_card(gpu)
     if small:
         p.update(vae="int8", sparse=True)
+    p["sparse_default"] = p["sparse"]
+    if sparse is not None and not small:
+        p["sparse"] = bool(sparse)
     repo, path = p["unet_blackwell"] if blackwell(gpu) and "unet_blackwell" in p else p["unet"]
     p["files"] = {"unet": (repo, path, "diffusion_models"), "te": TE[p["te"]], "vae": VIDEO_VAE[p["vae"]]}
     return p
@@ -141,8 +150,18 @@ def available(gpu, has_file, has_node):
         if not reason and (not all(has_file(f) for f in files(pid, gpu)) or not all(has_node(n) for n in p.get("nodes", ()))):
             reason = "未安装：在笔记本 ① 勾选后重跑"
         out.append({"id": pid, "label": p["label"], "desc": p["desc"], "available": reason is None, "reason": reason or "",
-                    "ref_only": bool(p.get("ref_only")), "loras": p["loras"] != "none"})
+                    "ref_only": bool(p.get("ref_only")), "loras": p["loras"] != "none",
+                    "sparse": p["sparse_default"], "sparse_locked": small_card(gpu)})
     return out
+
+
+def timing_key(pid, gpu=None, sparse=None):
+    """The stats.json name for this mode's step times. Attention changes the step time several-fold at 1080P,
+    so a job that overrides the mode's default attention is timed apart (the default keeps the bare mode id)."""
+    p = spec(pid, gpu, sparse)
+    if p["sparse"] == p["sparse_default"]:
+        return pid
+    return f"{pid}+{'sparse' if p['sparse'] else 'dense'}"
 
 
 def default_mode(modes):
@@ -174,10 +193,10 @@ def set_seed(wf, seed):
         wf[k]["inputs"]["seed"] = seed
 
 
-def apply(wf, pid, gpu=None, kind="video"):
+def apply(wf, pid, gpu=None, kind="video", sparse=None):
     """Rewire a built graph (WF.json, WF_classic.json or DH.json) for a mode. Run it last, after the
-    request-specific nodes are in, so the bypasses rewire those too."""
-    p = spec(pid, gpu)
+    request-specific nodes are in, so the bypasses rewire those too. sparse overrides the mode's attention."""
+    p = spec(pid, gpu, sparse)
     for node in wf.values():
         ct, i = node["class_type"], node["inputs"]
         if ct == "UNETLoader":

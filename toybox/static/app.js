@@ -25,12 +25,14 @@ const OTHER_TOPS = new Set(["image", "agent"]);
 // modes whose reference tray takes pictures only (🗣 数字人 is a video mode, but its tray holds just the photo)
 const PICTURES_ONLY = new Set(["image", "agent", "dh"]);
 const usesTray = mode => mode === "ref" || PICTURES_ONLY.has(mode);
-const SEGMENTS = [["#aspectSeg", "aspect"], ["#resSeg", "resolution"], ["#intensitySeg", "intensity"], ["#imgSizeSeg", "imageSize"]];
+const SEGMENTS = [["#aspectSeg", "aspect"], ["#resSeg", "resolution"], ["#intensitySeg", "intensity"], ["#imgSizeSeg", "imageSize"],
+                  ["#attnSeg", "attention"]];
 
 const state = {
   library: [], folders: [], folder: null, tray: [], libKind: "all", mode: "ref", first: null, last: null,
   aspect: "auto", resolution: "720P", intensity: "off", imageSize: "2K", top: "video", videoMode: "ref",
   profile: localStorage.getItem("h3t.profile") || "",
+  attention: localStorage.getItem("h3t.attention") || "auto",  // 注意力: auto / sparse / dense
   config: null, rewriteSig: null, busy: false, jobs: [], seenStatus: {}, videoTab: {}, cheer: new Set(),
 };
 const timers = {};
@@ -430,6 +432,7 @@ function requestBody() {
     first_id: state.mode === "frames" ? state.first : null, last_id: state.mode === "frames" ? state.last : null,
     seconds: +$("#seconds").value, aspect: state.aspect, resolution: state.resolution, intensity: state.intensity,
     skill: $("#skill").value, seed: $("#seed").value === "" ? null : +$("#seed").value, profile: state.profile,
+    attention: state.attention,
   };
 }
 // what the rewritten prompt depends on: when it changes, generating rewrites again
@@ -581,6 +584,8 @@ function renderJobs() {
         <span class="task">${TASK_NAME[j.task] || "参考"}${j.extend ? "＋延伸" : ""}</span>
         <span>${j.width ? `${j.width}×${j.height}` : `${j.aspect} ${j.resolution}`}</span>
         ${j.profile ? `<span>${esc(profileLabel(j.profile))}</span>` : ""}
+        ${j.attention ? `<span>${j.attention === "sparse" ? "稀疏注意力" : "完整注意力"}</span>` : ""}
+        ${j.requeued ? `<span class="took" title="ComfyUI 重启后自动重新排队">↻ 重新排队${j.requeued > 1 ? ` ×${j.requeued}` : ""}</span>` : ""}
         ${j.mode === "image" ? `<span>${(j.refs || []).length} 张参考</span>${j.model ? `<span>${esc(j.model)}</span>` : ""}` :
           `<span>${j.seconds}s</span><span>${INTENSITY[j.intensity] || j.intensity}</span>${skill ? `<span>${esc(skill)}</span>` : ""}`}
         ${j.seed != null ? `<span>seed ${j.seed}</span>` : ""}<span>${new Date(j.created * 1000).toLocaleString()}</span></div>
@@ -631,6 +636,11 @@ function reuseJob(job) {
   $("#skill").value = job.skill || "";
   $("#seed").value = job.seed ?? "";
   if (job.profile) state.profile = job.profile;  // syncProfile falls back when it is no longer installed
+  // the attention that ran: 自动 when it was the mode's own default, else the forced choice
+  if (job.attention) {
+    const mode = profileById(job.profile);
+    state.attention = mode && (job.attention === "sparse") === mode.sparse ? "auto" : job.attention;
+  }
   syncSegs();
   syncProfile();
   renderTray(); renderSlots(); renderLibrary();
@@ -677,7 +687,7 @@ async function startAgent() {
   await api("api/agent/start", {
     instruction: prompt, images, total: +$("#agentSeconds").value, aspect: state.aspect,
     resolution: state.resolution, intensity: state.intensity, planner: state.config.config.agent.provider,
-    profile: state.profile,
+    profile: state.profile, attention: state.attention,
   });
   toast("开始规划短片 🤖");
   loadRuns();
@@ -776,6 +786,18 @@ function syncProfile() {
   const noLoras = !!cur && !cur.loras;  // 动作强度 only scales LoRAs
   $("#intensitySeg").classList.toggle("disabled", noLoras);
   $("#intensityNote").hidden = !noLoras;
+  syncAttention(cur);
+}
+
+// 注意力: 自动 follows the mode's default on this card; a small card (L4) always samples block-sparse
+function syncAttention(cur) {
+  const locked = !!cur?.sparse_locked;
+  const dense = $('#attnSeg [data-v="dense"]');
+  dense.disabled = locked;
+  dense.title = locked ? "这张显卡显存不够，720P／1080P 只能用稀疏注意力" : "";
+  if (locked && state.attention === "dense") state.attention = "auto";
+  $("#attnNote").textContent = !cur ? "" : locked ? "（这张卡固定稀疏）" : `（自动＝${cur.sparse ? "稀疏" : "完整"}）`;
+  syncSegs();
 }
 
 // Rewriting runs on the API chosen in ⚙ settings. Pictures go straight to the image API, without rewriting.
@@ -1044,7 +1066,12 @@ function bindEditor() {
   });
 
   for (const [id, key] of SEGMENTS)
-    $(id).addEventListener("click", e => { if (e.target.dataset.v) { state[key] = e.target.dataset.v; syncSegs(); } });
+    $(id).addEventListener("click", e => {
+      if (!e.target.dataset.v || e.target.disabled) return;
+      state[key] = e.target.dataset.v;
+      if (key === "attention") localStorage.setItem("h3t.attention", state.attention);
+      syncSegs();
+    });
   $("#seconds").addEventListener("input", e => { $("#secondsVal").textContent = e.target.value; markStale(); });
   $("#skill").addEventListener("change", markStale);
   $("#profileSel").addEventListener("change", e => {

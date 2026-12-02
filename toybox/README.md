@@ -14,6 +14,8 @@
 
 - **重跑 ① 就是更新程式並重啟**：`git pull` 這個 repo 與各節點組，已裝的套件、已下載的模型會跳過。
 - **②** 只重開網頁連結；**③（可選）** cloudflare 網址（沒有密碼，不要公開分享）；**🔍** 看紀錄。
+- **④ 保活**：還有影片排隊／生成、或短片 Agent 在做，就一直跑（Pro+ 關掉瀏覽器也不斷），它每分鐘讀一次 `/api/jobs`，所以瀏覽器關著時做完的影片也會照常收進來；全部做完再空閒幾分鐘後結束，可選擇斷開執行階段。
+- **重啟後續跑**：送件時工作流另存一份在 `DATA/pending/<id>.json`。ComfyUI 重啟會清空它的佇列；Toybox 發現某個任務 ComfyUI 既不在排隊、也不在跑、歷史裡也沒有，就把存的工作流用同一個 id 再送一次（`requeue_lost()`，延伸用的尾巴片段不見了會重做；最多 3 次）。這個版本之前排的任務沒有存工作流，就照任務記下的參數（改寫後的提示詞、seed、素材）重建。短片 Agent 的段落照舊從短片記錄「繼續短片」。
 - 安裝細節寫在 `/content/h3_setup.log`，ComfyUI 與 Toybox 的輸出在 `/content/comfyui.log`、`/content/toybox.log`。
 - ① 只往 `config.json` 寫這台機器的路徑（`comfy_url`、`comfy_input_dir`、`skills_dir`）；設置頁改過的內容都保留。
 - 官方提示詞寫作指南由 ① 從 [MiniMaxAI/MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3/tree/main/docs) 下載到 `guides/`（沒有轉發授權，不放進 repo）。
@@ -115,6 +117,7 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 - **可用性**：`profile_list()` 用 ① 寫進 `config.json` 的 `gpu`（名稱、compute capability、顯存、記憶體）判斷跑不跑得動，再看 `ComfyUI/models` 裡檔案在不在、需要的節點（基礎的 `SelfLiftH3Sampler`）有沒有裝。網頁拿到每個模式的 `available` 與 `reason`。
 - **改圖**：`build_generate()` 照模式選範本（基礎用 `WF_classic.json`，其他用 `WF.json`），把請求的節點（參考素材、延伸的氣鎖、動作 LoRA）接好後，最後呼叫 `profiles.apply()`。它依**節點類型**改：換 UNETLoader、CLIPLoader、影片 VAELoader 的檔名；不掛 LoRA 的模式旁路所有 LoraLoaderModelOnly；關稀疏注意力時旁路 BlockSparseAttention 與 ModelAttentionBackend；不用語意橋時旁路 Apply、刪掉 Config；beta57 換成 BetaSamplingScheduler（alpha 0.5、beta 0.7），simple 換成 BasicScheduler；基礎的 SelfLift 設成 8 步、低清 4 步。種子由 `profiles.set_seed()` 寫進 SamplerCustom、SelfLift 或 KSampler。
 - **顯存**：低於 32 GiB（L4 是 22.5）時一律用 INT8 影片 VAE 並保留稀疏注意力，所以高質量在 L4 上也能跑；32 GiB 以上的卡才照 fxwl 用 FP16 VAE、關稀疏注意力。標準（TurboFusion）除了主模型，設定和高質量完全一樣（不掛 LoRA、不用語意橋），方便一對一比較；目前只有基礎掛 LoRA，動作強度也只對它有效。
+- **注意力（網頁上每個任務可選）**：自動＝照上面的規則；「稀疏（快）」在大卡上也保留 BlockSparseAttention，實測 G4 上 1080P 15 秒全解析度模式約 30 分鐘、基礎（稀疏）約 5 分鐘，差距主要來自注意力；「完整（細）」在小卡上不能選（顯存不夠，固定稀疏）。任務記下 `attention`，換過注意力的任務每步時間另外記成 `step_<模式>+sparse`／`+dense`，不和預設混在一起。
 - **只能參考生成**：高速（FastH3 Omni）是 Ref2VA 模型，純文字、首尾幀或沒有參考素材時，伺服器直接擋下並說明；網頁也把它在這些模式下變灰。短片 Agent 沒有參考圖時不能用它。
 - **🗣 數字人**：`DH.json` 同樣經過 `profiles.apply(kind="dh")`，換模型、按模式關稀疏注意力；基礎用 res_multistep 6 步（原數字人筆記本的設定），其他模式 Euler 8 步。
 - **紀錄**：任務記下 `profile`，任務卡顯示模式名稱，「加載參數」會選回它；短片 Agent 的 run 記下模式，每一段都沿用。每種模式各自學每步秒數（`stats.json` 的 `step_<模式>`）。

@@ -14,7 +14,7 @@ import profiles  # noqa: E402
 
 NAMES = {"DEFAULT_CONFIG", "N_COND", "N_SAMPLER", "N_SCHED", "N_BRIDGE", "N_CHUNK", "N_VAE", "N_AVAE", "N_CLIP",
          "N_SECONDS", "N_DECODE", "N_ADECODE", "N_PREVIEW", "PREVIEW_ONLY", "FPS"}
-FUNCTIONS = {"pick_seed", "build_generate"}
+FUNCTIONS = {"pick_seed", "build_generate", "attention_choice", "attention_fields"}
 tree = ast.parse((ROOT / "server.py").read_text(encoding="utf-8"))
 nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in FUNCTIONS
          or isinstance(n, ast.Assign) and {t.id for tg in n.targets for t in ast.walk(tg) if isinstance(t, ast.Name)} & NAMES]
@@ -39,9 +39,9 @@ def classes(wf):
     return [n["class_type"] for n in wf.values()]
 
 
-def build(profile, gpu, task="Ref2VA", images=1, src_job=None, intensity="off"):
+def build(profile, gpu, task="Ref2VA", images=1, src_job=None, intensity="off", attention=None):
     chosen = {"image": [dict(IMG) for _ in range(images)], "video": [], "audio": []}
-    req = {"seconds": 10, "seed": 77, "intensity": intensity}
+    req = {"seconds": 10, "seed": 77, "intensity": intensity, "attention": attention}
     return scope["build_generate"](copy.deepcopy(scope["DEFAULT_CONFIG"]), "a cat", chosen, task, req, (1280, 704),
                                    src_job, profile, gpu)
 
@@ -156,6 +156,47 @@ class ScheduleTest(unittest.TestCase):
             profiles.PROFILES["balanced"]["schedule"] = original
         sched = next(n for n in wf.values() if n["class_type"] == "BetaSamplingScheduler")["inputs"]
         self.assertEqual((sched["steps"], sched["alpha"], sched["beta"]), (8, 0.5, 0.7))
+
+
+class AttentionTest(unittest.TestCase):
+    """注意力 on the page: 自动 follows the mode, sparse / dense override it, a small card stays sparse."""
+
+    def test_override_on_a_big_card(self):
+        for pid in ("turbofusion", "balanced", "quality"):
+            with self.subTest(mode=pid):
+                self.assertNotIn("BlockSparseAttention", classes(build(pid, G4)[0]))
+                sparse, _ = build(pid, G4, attention="sparse")
+                self.assertIn("BlockSparseAttention", classes(sparse))
+                self.assertIn("ModelAttentionBackend", classes(sparse))
+                self.assertEqual(dangling(sparse), [])
+                self.assertEqual(build(pid, G4, attention="dense")[0], build(pid, G4)[0])
+        dense, _ = build("classic", G4, attention="dense")
+        self.assertNotIn("BlockSparseAttention", classes(dense))
+        self.assertEqual(dangling(dense), [])
+
+    def test_small_card_stays_sparse(self):
+        self.assertIn("BlockSparseAttention", classes(build("balanced", L4, attention="dense")[0]))
+        self.assertTrue(profiles.spec("balanced", L4, sparse=False)["sparse"])
+
+    def test_page_fields_and_timing_names(self):
+        g4 = {m["id"]: m for m in profiles.available(G4, lambda f: True, lambda c: True)}
+        self.assertEqual((g4["turbofusion"]["sparse"], g4["classic"]["sparse"], g4["turbofusion"]["sparse_locked"]),
+                         (False, True, False))
+        self.assertTrue(profiles.available(L4, lambda f: True, lambda c: True)[0]["sparse_locked"])
+        self.assertEqual(profiles.timing_key("turbofusion", G4), "turbofusion")
+        self.assertEqual(profiles.timing_key("turbofusion", G4, False), "turbofusion")
+        self.assertEqual(profiles.timing_key("turbofusion", G4, True), "turbofusion+sparse")
+        self.assertEqual(profiles.timing_key("classic", G4, False), "classic+dense")
+        self.assertEqual(profiles.timing_key("balanced", L4, False), "balanced")
+        self.assertEqual(scope["attention_fields"]("turbofusion", G4, scope["attention_choice"]({"attention": "sparse"})),
+                         {"attention": "sparse", "timing": "turbofusion+sparse"})
+        self.assertIsNone(scope["attention_choice"]({"attention": "auto"}))
+
+    def test_dh_override(self):
+        wf = json.loads((ROOT / "DH.json").read_text(encoding="utf-8"))
+        profiles.apply(wf, "turbofusion", G4, kind="dh", sparse=True)
+        self.assertIn("BlockSparseAttention", classes(wf))
+        self.assertEqual(dangling(wf), [])
 
 
 class DigitalHumanTest(unittest.TestCase):

@@ -52,6 +52,7 @@ CONFIG_PATH = DATA / "config.json"
 JOBS_PATH = DATA / "jobs.json"
 FOLDERS_PATH = LIBRARY / "folders.json"
 STATS_PATH = DATA / "stats.json"
+PENDING = DATA / "pending"  # workflows of jobs still in ComfyUI's hands (see submit / requeue_lost)
 STATS_SHARED = ("rewrite", "img_api")  # API round trips: the same whatever the card
 # API keys are kept apart from the settings, so settings can sync to Drive while keys stay local.
 SECRETS_PATH = Path(os.environ.get("H3TOYBOX_SECRETS") or DATA / "secrets.json")
@@ -346,6 +347,72 @@ def queue_prompt(cfg, wf, prompt_id=None):
         raise RuntimeError("ComfyUI 拒绝了工作流：" + e.read().decode("utf-8", "replace")[:2000])
 
 
+def submit(cfg, wf, prompt_id=None):
+    """Queue a workflow and keep a copy under DATA/pending until the job is over, so a job that a ComfyUI
+    restart wiped from its queue can be sent again (requeue_lost)."""
+    pid = queue_prompt(cfg, wf, prompt_id)
+    PENDING.mkdir(parents=True, exist_ok=True)
+    save_json(PENDING / f"{pid}.json", wf)
+    return pid
+
+
+MAX_REQUEUE = 3  # a job that keeps vanishing (ComfyUI crashing on it) is given up after this many tries
+
+
+def requeue_lost(cfg, job):
+    """ComfyUI no longer knows this job: neither queued, running nor in its history, which is what a restart
+    (rerunning ①, or a new runtime) leaves behind. Send the saved workflow again; older ComfyUI versions that
+    ignore the requested prompt id hand back a new one, which becomes the job's id."""
+    path = PENDING / f"{job['id']}.json"
+    tries = job.get("requeued", 0)
+    if tries >= MAX_REQUEUE:
+        job.update(status="error", error="ComfyUI 一直丢掉这个任务（可能每次都让它崩溃），已停止重试；看 🔍 记录")
+        return
+    if not path.is_file():  # queued by a version that kept no copy: build it again from what the job recorded
+        try:
+            req = {k: job.get(k) for k in ("mode", "prompt", "final_prompt", "tray", "first_id", "last_id", "seconds",
+                                           "aspect", "resolution", "intensity", "skill", "seed", "profile", "attention")}
+            fresh = generate_dh(cfg, req) if job.get("mode") == "dh" else generate(cfg, req)
+        except Exception as e:
+            job.update(status="error", error=f"ComfyUI 重启后重新排队失败：{e}（可以按「加载参数」重新生成）"[:600])
+            return
+        created = job["created"]
+        job.clear()
+        job.update(fresh, created=created, requeued=tries + 1)
+        return
+    try:
+        restore_inputs(cfg)  # a new runtime starts with an empty input folder
+        tail = (job.get("extend") or {}).get("tail")
+        if tail and not (Path(cfg["comfy_input_dir"]) / tail).exists():
+            src = library_by_id().get(job["extend"]["source_id"])
+            if not src:
+                raise RuntimeError("要延伸的原片已不在素材库")
+            conform(LIBRARY / src["file"], Path(cfg["comfy_input_dir"]) / tail, job["width"], job["height"],
+                    src.get("has_audio"), tail=cfg["extend"]["tail_seconds"])
+        new_id = queue_prompt(cfg, load_json(path, None), job["id"])
+    except Exception as e:
+        job.update(status="error", error=f"ComfyUI 重启后重新排队失败：{e}"[:600])
+        return
+    with MONITOR.mutex:
+        MONITOR.state.pop(job["id"], None)
+    if new_id != job["id"]:
+        path.replace(PENDING / f"{new_id}.json")
+    job.update(id=new_id, status="queued", requeued=job.get("requeued", 0) + 1)
+
+
+def sweep_pending(jobs):
+    """Drop saved workflows of jobs that are over (a minute's grace covers a job saved just after queueing)."""
+    if not PENDING.is_dir():
+        return
+    live = {j["id"] for j in jobs if j["status"] in ("queued", "submitting", "running")}
+    for f in PENDING.glob("*.json"):
+        try:
+            if f.stem not in live and time.time() - f.stat().st_mtime > 60:
+                f.unlink()
+        except OSError:
+            pass
+
+
 def history_entry(cfg, prompt_id):
     return comfy(cfg, f"/history/{prompt_id}").get(prompt_id)
 
@@ -613,7 +680,7 @@ def estimate(job, st, stats):
     """Returns (stage, percent 0-100, eta seconds or None)."""
     lin, att = scales(job)
     n, n_low = int(job.get("steps", 8)), low_steps(job)
-    profile = job.get("profile")
+    profile = job.get("timing") or job.get("profile")  # the attention a job overrides is timed apart
     pre, post = stats["pre"] * lin, stats["post"] * lin + (12 if job.get("extend") else 0)
     high = stats.get(f"step_{profile}", stats["step"])
     low = stats.get(f"low_{profile}", high * LOW_RATIO)
@@ -654,7 +721,7 @@ def learn(job, st, gpu):
         return
     lin, att = scales(job)
     end = st.get("finished") or time.time()
-    profile = job.get("profile")
+    profile = job.get("timing") or job.get("profile")
     low, high = split_durations(steps, low_steps(job))
     sample = {"pre": max(0.0, steps[0][0] - st["started"]) / lin,
               "post": max(0.0, end - steps[-1][0]) / lin}
@@ -1439,6 +1506,17 @@ def join_clips(first, second, dest):
 bypass = profiles.bypass
 
 
+def attention_choice(req):
+    """The page's 注意力 choice: None follows the mode, True / False force block-sparse / full attention."""
+    return {"sparse": True, "dense": False}.get(req.get("attention"))
+
+
+def attention_fields(profile, gpu, sparse):
+    """What a job records about its attention: the setting that ran and the stats name its step times go under."""
+    used = profiles.spec(profile, gpu, sparse)["sparse"]
+    return {"attention": "sparse" if used else "dense", "timing": profiles.timing_key(profile, gpu, sparse)}
+
+
 def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profile=profiles.DEFAULT, gpu=None):
     spec = profiles.spec(profile, gpu)
     if spec.get("ref_only") and (task != "Ref2VA" or not (chosen["image"] or chosen["video"])):
@@ -1520,7 +1598,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profi
             bypass(wf, node_id)
         else:
             node["inputs"]["strength_model"] = round(node["inputs"]["strength_model"] * mult, 4)
-    profiles.apply(wf, profile, gpu)
+    profiles.apply(wf, profile, gpu, sparse=attention_choice(req))
     profiles.set_seed(wf, seed)
     return wf, seed
 
@@ -1563,7 +1641,8 @@ def generate(cfg, req, *, attempt=None):
            "resolution": req["resolution"], "width": size[0], "height": size[1], "seconds": req["seconds"],
            "intensity": req.get("intensity", "off"), "skill": req.get("skill") or "", "tray": req.get("tray", []),
            "first_id": req.get("first_id"), "last_id": req.get("last_id"),
-           "steps": int(wf[N_SCHED]["inputs"]["steps"]), "profile": profile}
+           "steps": int(wf[N_SCHED]["inputs"]["steps"]), "profile": profile,
+           **attention_fields(profile, gpu, attention_choice(req))}
     if src:
         job["extend"] = {"source_id": src["id"], "source_name": src["name"], "tail": src_job["tail_name"],
                          "has_audio": src.get("has_audio", False)}
@@ -1573,7 +1652,7 @@ def generate(cfg, req, *, attempt=None):
         wf["sv"]["inputs"]["filename_prefix"] = agent_output_prefix(attempt)
         job.update(agent_attempt=attempt, status="submitting")
         save_job(job)
-    prompt_id = queue_prompt(cfg, wf, attempt) if attempt else queue_prompt(cfg, wf)
+    prompt_id = submit(cfg, wf, attempt)
     job.update(id=prompt_id, status="queued")
     save_job(job, attempt)
     return job
@@ -1627,13 +1706,15 @@ def generate_dh(cfg, req):
     wf[DH_IMAGE]["inputs"]["image"] = photo["comfy_name"]
     wf[DH_SECONDS]["inputs"]["value"] = seconds
     wf[DH_SCALE]["inputs"]["megapixels"] = megapixels
-    profiles.apply(wf, profile, gpu, kind="dh")
+    sparse = attention_choice(req)
+    profiles.apply(wf, profile, gpu, kind="dh", sparse=sparse)
     profiles.set_seed(wf, seed)
-    job = {"id": queue_prompt(cfg, wf), "created": time.time(), "status": "queued", "mode": "dh", "task": "DH",
+    job = {"id": submit(cfg, wf), "created": time.time(), "status": "queued", "mode": "dh", "task": "DH",
            "prompt": req["prompt"], "final_prompt": final_text, "seed": seed, "aspect": "auto",
            "resolution": resolution, "width": round32(pw * scale), "height": round32(ph * scale), "seconds": seconds,
            "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}],
-           "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "profile": profile}
+           "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "profile": profile,
+           **attention_fields(profile, gpu, sparse)}
     save_job(job)
     return job
 
@@ -1897,7 +1978,7 @@ def _refresh_jobs(cfg):
             return jobs
         running = {item[1] for item in q.get("queue_running", [])}
         queued = {item[1] for item in q.get("queue_pending", [])}
-        joins = []
+        joins, renamed = [], set()
         for job in pending:
             if job["status"] == "joining":
                 if job.get("video") and job["id"] not in JOINING_JOBS:
@@ -1921,11 +2002,17 @@ def _refresh_jobs(cfg):
                 job["status"] = "running"
             elif job.get("agent_attempt") and job["id"] not in queued:
                 job.update(status="error", error="ComfyUI 找不到这个工作。可从短片记录继续。")
+            elif job["id"] not in queued:  # ComfyUI restarted and lost it: queue it again
+                old = job["id"]
+                requeue_lost(cfg, job)
+                if job["id"] != old:
+                    renamed.add(old)
         with lock:
-            stored = {j["id"]: j for j in load_json(JOBS_PATH, [])}
+            stored = {j["id"]: j for j in load_json(JOBS_PATH, []) if j["id"] not in renamed}
             stored.update({j["id"]: j for j in pending})
             jobs = sorted(stored.values(), key=lambda j: -j["created"])
             save_json(JOBS_PATH, jobs)
+        sweep_pending(jobs)
         for job in joins:
             JOINING_JOBS.add(job["id"])
             threading.Thread(target=join_worker, args=(cfg, dict(job)), daemon=True).start()
@@ -2350,7 +2437,8 @@ def agent_worker(cfg, run_id, revise=None, *, resume=False):
                 tray.append({"id": prev_asset, "use_audio": True, "extend": True})
             req = {"mode": "ref", "prompt": segment_prompt(plan, k), "tray": tray, "seconds": seg["seconds"],
                    "aspect": run["aspect"], "resolution": run["resolution"], "intensity": run.get("intensity", "off"),
-                   "skill": run.get("skill", ""), "seed": None, "profile": run.get("profile")}
+                   "skill": run.get("skill", ""), "seed": None, "profile": run.get("profile"),
+                   "attention": run.get("attention")}
             checkpoint = segs[k]
             old_job = agent_segment_job(checkpoint) if resume else None
             saved_req = checkpoint.get("request")
@@ -2449,7 +2537,7 @@ def agent_start(cfg, b):
     run = {"id": run_id, "created": time.time(), "status": "queued", "instruction": b["instruction"], "images": images,
            "total": total, "aspect": b.get("aspect", "9:16") if b.get("aspect") != "auto" else "9:16",
            "resolution": b.get("resolution", "720P"), "intensity": b.get("intensity", "off"), "skill": b.get("skill", ""),
-           "chain": bool(b.get("chain", True)), "folder": folder, "profile": profile,
+           "chain": bool(b.get("chain", True)), "folder": folder, "profile": profile, "attention": b.get("attention"),
            "planner": b.get("planner") if b.get("planner") in ("openai", "gemini") else cfg["agent"]["provider"], "log": []}
     with AGENT_LOCK:
         runs = agent_runs()
