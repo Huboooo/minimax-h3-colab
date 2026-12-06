@@ -1542,12 +1542,12 @@ def sampling_choice(cfg, req, profile, gpu):
     return ready and req.get("resolution") == "1080P"
 
 
-def job_fields(profile, gpu, sparse, two_stage=False):
+def job_fields(profile, gpu, sparse, two_stage=False, task=None):
     """What a job records about how it samples: attention and sampling that ran, the low-resolution step count
     (for the progress estimate) and the stats name its step times go under."""
-    p = profiles.spec(profile, gpu, sparse, two_stage)
+    p = profiles.spec(profile, gpu, sparse, two_stage, task)
     return {"attention": "sparse" if p["sparse"] else "dense", "sampling": "two_stage" if two_stage else "full",
-            "low_steps": p["low_steps"], "timing": profiles.timing_key(profile, gpu, sparse, two_stage)}
+            "low_steps": p["low_steps"], "timing": profiles.timing_key(profile, gpu, sparse, two_stage, task)}
 
 
 def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profile=profiles.DEFAULT, gpu=None,
@@ -1634,7 +1634,7 @@ def build_generate(cfg, final_text, chosen, task, req, size, src_job=None, profi
             node["inputs"]["strength_model"] = round(node["inputs"]["strength_model"] * mult, 4)
     # the 动作 group left after the intensity step above stays; every other LoRA is bypassed
     profiles.apply(wf, profile, gpu, sparse=attention_choice(req), keep_loras=cfg["loras"]["action"],
-                   two_stage=two_stage)
+                   two_stage=two_stage, task=task)
     profiles.set_seed(wf, seed)
     return wf, seed
 
@@ -1680,7 +1680,7 @@ def generate(cfg, req, *, attempt=None):
            "intensity": req.get("intensity", "off"), "skill": req.get("skill") or "", "tray": req.get("tray", []),
            "first_id": req.get("first_id"), "last_id": req.get("last_id"),
            "steps": int(wf[N_SCHED]["inputs"]["steps"]), "profile": profile,
-           **job_fields(profile, gpu, attention_choice(req), two_stage)}
+           **job_fields(profile, gpu, attention_choice(req), two_stage, task)}
     if src:
         job["extend"] = {"source_id": src["id"], "source_name": src["name"], "tail": src_job["tail_name"],
                          "has_audio": src.get("has_audio", False)}
@@ -1752,7 +1752,7 @@ def generate_dh(cfg, req):
            "resolution": resolution, "width": round32(pw * scale), "height": round32(ph * scale), "seconds": seconds,
            "intensity": "off", "skill": req.get("skill") or "", "tray": [{"id": photo["id"]}],
            "steps": int(wf[N_SAMPLER]["inputs"]["steps"]), "profile": profile,
-           **job_fields(profile, gpu, sparse)}
+           **job_fields(profile, gpu, sparse, task="DH")}
     save_job(job)
     return job
 

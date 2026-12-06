@@ -67,9 +67,9 @@ class VideoGraphTest(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             build(pid, gpu, two_stage=True)
                         continue
-                    spec = profiles.spec(pid, gpu, two_stage=two_stage)
                     for task, images, src in tasks:
                         name = task.split("+")[0]
+                        spec = profiles.spec(pid, gpu, two_stage=two_stage, task=name)
                         with self.subTest(card=card, model=pid, two_stage=two_stage, task=task):
                             if spec.get("ref_only") and name != "Ref2VA":
                                 with self.assertRaises(ValueError):
@@ -86,13 +86,17 @@ class VideoGraphTest(unittest.TestCase):
                             self.assertEqual(clip, profiles.name(spec["files"]["te"]))
                             self.assertIn(profiles.name(spec["files"]["vae"]), vaes)
                             self.assertIn("minimax_h3_audio_vae_fp32.safetensors", vaes)
-                            # 动作强度 mid: the 动作 group, nothing else (Mystic is 不用 by default)
-                            self.assertEqual(loras(wf), ACTION if spec.get("action_loras", True) else set())
+                            # 动作强度 mid: the 动作 group, nothing else (Mystic is 不用 by default), plus the model's turbo LoRA
+                            own = {profiles.name(spec["files"]["lora"])} if spec["files"].get("lora") else set()
+                            self.assertEqual(loras(wf), (ACTION if spec.get("action_loras", True) else set()) | own)
+                            sel = next(n for n in wf.values() if n["class_type"] == "KSamplerSelect")["inputs"]
+                            self.assertEqual(sel["sampler_name"], spec["sampler"])
+                            self.assertEqual("MiniMaxH3SigmaShift" in ct, spec["shift"] is not None)
                             self.assertEqual("BlockSparseAttention" in ct, spec["sparse"])
                             self.assertNotIn("MiniMaxH3SemanticBridgeApplyT8", ct)
                             sampler, sched = wf[scope["N_SAMPLER"]], wf[scope["N_SCHED"]]
                             self.assertEqual((sched["class_type"], sched["inputs"]["scheduler"], sched["inputs"]["steps"]),
-                                             ("BasicScheduler", "simple", 8))
+                                             ("BasicScheduler", "simple", spec["steps"]))
                             if two_stage:
                                 i = sampler["inputs"]
                                 self.assertEqual(sampler["class_type"], "SelfLiftH3Sampler")
@@ -251,7 +255,8 @@ class DigitalHumanTest(unittest.TestCase):
                 spec = profiles.apply(wf, pid, gpu, kind="dh")
                 profiles.set_seed(wf, 5)
                 ks = next(n for n in wf.values() if n["class_type"] == "KSampler")["inputs"]
-                self.assertEqual((ks["sampler_name"], ks["steps"], ks["seed"]), ("euler", 8, 5))
+                self.assertEqual((ks["sampler_name"], ks["steps"], ks["seed"]), (*spec["dh"], 5))
+                self.assertEqual("LoraLoaderModelOnly" in classes(wf), bool(spec["files"].get("lora")))
                 unet = next(n for n in wf.values() if n["class_type"] == "UNETLoader")["inputs"]["unet_name"]
                 self.assertEqual(unet, profiles.name(spec["files"]["unet"]))
                 self.assertEqual("BlockSparseAttention" in classes(wf), spec["sparse"])
@@ -263,8 +268,8 @@ class AvailabilityTest(unittest.TestCase):
         return {m["id"]: m for m in profiles.available(gpu, has_file, has_node)}
 
     def test_card_thresholds(self):
-        cases = {"L4": (L4, {"hybrid", "balanced"}),
-                 "A100_40": (A100_40, {"hybrid", "balanced", "speed"}),
+        cases = {"L4": (L4, {"hybrid", "balanced", "official"}),
+                 "A100_40": (A100_40, {"hybrid", "balanced", "official", "speed"}),
                  "G4": (G4, set(profiles.ORDER))}
         for card, (gpu, want) in cases.items():
             with self.subTest(card=card):
@@ -291,23 +296,70 @@ class AvailabilityTest(unittest.TestCase):
         g4 = self.modes(G4)
         self.assertEqual({k: (m["intensity"], m["two_stage"]) for k, m in g4.items()},
                          {"quality": (True, True), "balanced": (True, True), "hybrid": (True, True),
-                          "speed": (False, False)})
+                          "official": (True, False), "speed": (False, False)})
         self.assertTrue(g4["speed"]["ref_only"])
         self.assertEqual((g4["balanced"]["sparse"], g4["balanced"]["sparse_locked"]), (False, False))
 
     def test_unknown_card_is_small(self):
-        self.assertEqual({k for k, m in self.modes({}).items() if m["available"]}, {"hybrid", "balanced"})
+        self.assertEqual({k for k, m in self.modes({}).items() if m["available"]}, {"hybrid", "balanced", "official"})
 
 
 class NamingTest(unittest.TestCase):
     def test_names_and_quality_order(self):
-        self.assertEqual(profiles.ORDER, ("quality", "balanced", "hybrid", "speed"))
+        self.assertEqual(profiles.ORDER, ("quality", "balanced", "hybrid", "official", "speed"))
         labels = [profiles.PROFILES[p]["label"] for p in profiles.ORDER]
         self.assertEqual(labels, ["极致画质（dmad_pdmd BF16）", "高质量（dmad_pdmd INT8）", "官方底模（Hybrid DMAD-PDMD INT8）",
-                                  "高速（FastH3 Omni）"])
+                                  "官方（Turbo LoRA）", "高速（FastH3 Omni）"])
         self.assertEqual(profiles.DEFAULT, "balanced")
         self.assertEqual(profiles.name(profiles.spec("hybrid", L4)["files"]["unet"]),
                          "Minimax-H3-Hybrid-DMAD-PDMD_int8.safetensors")
+
+
+class OfficialModelTest(unittest.TestCase):
+    """官方（Turbo LoRA）follows Comfy-Org's templates: Ref2VA weights + 4-step turbo for references and 🗣,
+    FL2VA weights + 8-step turbo for frames and text, res_multistep, no sigma shift, no two stages."""
+
+    def unet(self, wf):
+        return next(n for n in wf.values() if n["class_type"] == "UNETLoader")["inputs"]["unet_name"]
+
+    def test_variant_per_task(self):
+        for task, images, unet, lora, steps in (
+                ("Ref2VA", 1, "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+                 "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors", 4),
+                ("I2VA", 1, "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+                 "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", 8),
+                ("T2VA", 0, "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+                 "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", 8)):
+            with self.subTest(task=task):
+                wf, _ = build("official", G4, task, images)
+                self.assertEqual(self.unet(wf), unet)
+                self.assertEqual(wf["tl"]["inputs"], {"model": ["192", 0], "lora_name": lora, "strength_model": 1.0})
+                self.assertEqual(wf[scope["N_SCHED"]]["inputs"]["steps"], steps)
+                self.assertEqual(wf["255"]["inputs"]["sampler_name"], "res_multistep")
+                self.assertNotIn("MiniMaxH3SigmaShift", classes(wf))
+                self.assertEqual(dangling(wf), [])
+                # the turbo LoRA sits right after the model; nothing else reads the bare UNET any more
+                readers = [k for k, n in wf.items() for v in n["inputs"].values() if v == ["192", 0]]
+                self.assertEqual(readers, ["tl"])
+
+    def test_turbo_lora_stays_with_intensity(self):
+        off, high = build("official", G4)[0], build("official", G4, intensity="high")[0]
+        self.assertEqual(loras(off), {"minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"})
+        self.assertEqual(loras(high), ACTION | loras(off))
+        self.assertEqual(dangling(high), [])
+
+    def test_no_two_stages_and_files(self):
+        with self.assertRaises(ValueError):
+            build("official", G4, two_stage=True)
+        names = [profiles.name(f) for f in profiles.required_files("official", G4)]
+        for want in ("minimax_h3_ref2va_pruned_int8_convrot.safetensors", "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+                     "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+                     "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"):
+            self.assertIn(want, names)
+        self.assertNotIn(profiles.UPSCALER, profiles.files("official", G4))
+        self.assertEqual(profiles.timing_key("official", G4, task="Ref2VA"), "official+ref")
+        self.assertEqual(profiles.timing_key("official", G4, True, task="T2VA"), "official+fl+sparse")
+        self.assertEqual(scope["job_fields"]("official", G4, None, False, "FL2VA")["timing"], "official+fl")
 
 
 class RetiredModeTest(unittest.TestCase):

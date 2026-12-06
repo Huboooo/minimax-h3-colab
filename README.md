@@ -1,7 +1,7 @@
 # MiniMax H3 × ComfyUI on Google Colab：H3 Toybox
 
 > 這是 [dseditor/minimax-h3-colab](https://github.com/dseditor/minimax-h3-colab) 的 fork：
-> - **生產模式、採樣、注意力、動作強度分開選**：模型有極致畫質、高質量（預設）、官方底模、高速；採樣可選兩段式（快）或全解析度（細）。在 ① 勾選要安裝的模型，網頁上每條任務再選（見下方「生產模式與採樣」）。
+> - **生產模式、採樣、注意力、動作強度分開選**：模型有極致畫質、高質量（預設）、官方底模、官方（Turbo LoRA）、高速；採樣可選兩段式（快）或全解析度（細）。在 ① 勾選要安裝的模型，網頁上每條任務再選（見下方「生產模式與採樣」）。
 > - 只留一本筆記本 **H3_Toybox**：原本的「數字人」筆記本變成網頁裡的 🗣 數字人模式，「基礎版」筆記本已移除。
 > - **提示詞改寫、生圖、短片規劃全部走 API**（Gemini 或 OpenAI 相容端點），不再下載本地 9B 改寫模型與生圖模型。
 > - 合併了 [shaoyun](https://github.com/shaoyun/minimax-h3-colab) 的 Toybox 簡體介面、UI 改版與 L4 1080P 顯存優化，
@@ -65,7 +65,7 @@
 
 | 選項 | 內容 |
 |---|---|
-| **生產模式**（模型） | 下表四種；在 ① 勾選要安裝的（只下載勾選的），沒安裝或這張卡跑不動的會變灰並寫出原因 |
+| **生產模式**（模型） | 下表五種；在 ① 勾選要安裝的（只下載勾選的），沒安裝或這張卡跑不動的會變灰並寫出原因 |
 | **採樣** | **自動**：1080P 用兩段式，480P／720P 用全解析度。**兩段式（快）**：前 4 步在約 0.6 倍的低解析度跑，用 SelfLift 的潛空間放大器放大後，再在全解析度跑 4 步。**全解析度（細）**：8 步都在目標解析度 |
 | **注意力** | 自動／稀疏（快）／完整（細）；L4 這類小卡固定稀疏 |
 | **動作強度** | 關＝不掛 LoRA；低／中／高＝掛上動作組 LoRA（⚙ 設置裡每個 LoRA 分成「動作／不用」） |
@@ -75,10 +75,11 @@
 | 極致畫質（dmad_pdmd BF16） | TriPRISM dmad_pdmd BF16＋BF16 文字編碼器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
 | 高質量（dmad_pdmd INT8，預設） | [TriPRISM dmad_pdmd](https://huggingface.co/OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism) INT8：Sulphur-3、10Eros-Max、Singularity V2 三方合併，內建 DMAD＋PDMD 8 步加速與寫實滑桿 | L4 起 | 41 GB（大卡 46 GB） |
 | 官方底模（Hybrid DMAD-PDMD INT8） | [Hybrid-DMAD-PDMD](https://huggingface.co/OliviaRossi/Minimax-H3-Hybrid-DMAD-PDMD) INT8：官方 MiniMax H3 首尾幀版（前段）＋參考版（後段）分層混合，不摻社區模型，同樣內建 DMAD＋PDMD；其他設定和高質量完全一樣，可以一對一比較 | L4 起 | 40 GB（大卡 45 GB） |
+| 官方（Turbo LoRA） | MiniMax 官方 [ref2va／fl2va pruned INT8](https://huggingface.co/Comfy-Org/MiniMax-H3)＋官方 turbo LoRA（LightX2V），照 Comfy-Org 官方範本：參考生成用 ref2va＋4 步，首尾幀／純文字用 fl2va＋8 步，res_multistep、不加 sigma shift；GitHub 上新的 Colab H3 專案最常見的做法；不能兩段式（SelfLift 只接受 Euler） | L4 起 | 約 62 GB（兩個模型） |
 | 高速（FastH3 Omni） | [FastH3 Omni](https://huggingface.co/FastVideo/FastH3-Omni-Comfy)（G4 用 NVFP4，其他卡用 INT8），**只能用於參考生成**；不能兩段式、不掛 LoRA | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
 - **為什麼這樣分**：實測 G4 上 1080P 15 秒，全解析度約 30 分鐘，兩段式加稀疏約 5 分鐘；社區（Hugging Face 熱門工作流）也多是約 0.9 百萬像素直接出、更大才用潛空間放大。所以兩段式和注意力都做成每條任務可選，跟模型分開。
-- 畫質排序是依模型精度推測，還沒有實測對比；最值得比的是高質量和官方底模（產品、物件的還原度可能不同），以及同一個模型的兩段式和全解析度。
+- 畫質排序是依模型精度推測，還沒有實測對比；最值得比的是高質量、官方底模和官方（產品、物件的還原度可能不同），以及同一個模型的兩段式和全解析度。
 - 32 GiB 以上的卡用 FP16 VAE、注意力預設完整；L4 保留 INT8 VAE 和稀疏注意力，才放得進 22.5 GiB 顯存。
 - 採樣一律 Euler＋simple、8 步（和 fxwl/quality-colab 一樣），影像位移 12、聲音位移 3。
 - 文字編碼器、VAE、4 個 Toybox LoRA 和兩段式用的潛空間放大器只下載一次；檔案清單在 `toybox/profiles.py`，筆記本與網頁用的是同一份。各模型授權依照其來源（MiniMax H3 社群授權有地區限制）。

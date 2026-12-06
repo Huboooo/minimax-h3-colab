@@ -47,7 +47,11 @@ SELFLIFT = {"cfg": 1, "lowres_scale": 0.6, "rho": 0, "w_min": 0.5, "w_max": 1,
 # Listed by expected picture quality, best first (an estimate, not a benchmark). All sample Euler + simple
 # 8 steps, as fxwl/quality-colab and FastH3's validation do; apply() also knows "beta57" (core
 # BetaSamplingScheduler at alpha 0.5, beta 0.7) should a model want it back.
-ORDER = ("quality", "balanced", "hybrid", "speed")
+ORDER = ("quality", "balanced", "hybrid", "official", "speed")
+# Models with per-task weights pick a variant: the Ref2VA checkpoint for reference generation and 🗣 数字人,
+# the FL2VA one for first/last frames and text only (MiniMax ships the two apart, like Comfy-Org's templates).
+REF_TASKS = ("Ref2VA", "DH")
+VARIANT_TASK = {"ref": "Ref2VA", "fl": "T2VA"}
 
 
 class _Modes(dict):
@@ -77,6 +81,21 @@ PROFILES = _Modes({
         "desc": "官方 MiniMax H3 首尾帧版＋参考版分层混合（不掺社区模型），同样内置 DMAD＋PDMD 8 步加速",
         "unet": (HYBRID, "Minimax-H3-Hybrid-DMAD-PDMD_int8.safetensors"),
         "te": "nvfp4", "vae": "fp16", "sparse": False},
+    "official": {
+        # Comfy-Org's own templates (video_minimax_h3_r2v / _i2v / _t2v): official pruned INT8 weights with the
+        # official LightX2V turbo LoRA at 1.0, res_multistep + simple, no sigma shift node. SelfLift only samples
+        # Euler, so no two stages here.
+        "label": "官方（Turbo LoRA）",
+        "desc": "MiniMax 官方 INT8＋官方 turbo LoRA，照 Comfy-Org 官方模板：参考生成用 ref2va＋4 步，首尾帧／纯文字用 fl2va＋8 步；res_multistep；不能两段式",
+        "te": "nvfp4", "vae": "fp16", "sparse": False, "two_stage_ok": False,
+        "sampler": "res_multistep", "shift": None, "dh": ("res_multistep", 4),
+        "variants": {
+            "ref": {"unet": (OFFICIAL, "diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors"),
+                    "lora": (OFFICIAL, "loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors", "loras"),
+                    "steps": 4},
+            "fl": {"unet": (OFFICIAL, "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors"),
+                   "lora": (OFFICIAL, "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "loras"),
+                   "steps": 8}}},
     "speed": {
         "label": "高速（FastH3 Omni）",
         "desc": "FastH3 Omni（剪枝＋量化）：只能用于参考生成，不挂 LoRA、不能两段式",
@@ -86,8 +105,8 @@ PROFILES = _Modes({
         "te": "nvfp4", "vae": "fp16", "sparse": False, "min_vram": 38, "min_ram": 48,
         "ref_only": True, "action_loras": False, "two_stage_ok": False},
 })
-for _p in PROFILES.values():  # what every model shares unless it says otherwise
-    for _k, _v in {"schedule": "simple", "steps": 8, "dh": ("euler", 8)}.items():
+for _p in PROFILES.values():  # what every model shares unless it says otherwise ("shift": "template" keeps 12 / 3)
+    for _k, _v in {"schedule": "simple", "steps": 8, "dh": ("euler", 8), "sampler": "euler", "shift": "template"}.items():
         _p.setdefault(_k, _v)
 DEFAULT = "balanced"
 # Retired ids and what now runs in their place:
@@ -119,11 +138,12 @@ def small_card(gpu):
     return float((gpu or {}).get("vram_gib") or 0) < SMALL_GPU_GIB
 
 
-def spec(pid, gpu=None, sparse=None, two_stage=False):
+def spec(pid, gpu=None, sparse=None, two_stage=False, task=None):
     """A model resolved for this card and these choices: the files it loads and the graph switches it needs.
     sparse (True/False) overrides the block-sparse attention, except that a small card always keeps it on:
     dense attention at 720P/1080P does not fit there. p["sparse_default"] is what the model would use on this
-    card by itself. two_stage asks for SelfLift sampling (refused for a model that cannot take it)."""
+    card by itself. two_stage asks for SelfLift sampling (refused for a model that cannot take it). task picks the
+    variant of a model that ships per-task weights (Ref2VA / DH → "ref", anything else → "fl")."""
     pid = resolve(pid)
     if pid not in PROFILES:
         raise ValueError(f"未知的生产模式：{pid}")
@@ -138,15 +158,24 @@ def spec(pid, gpu=None, sparse=None, two_stage=False):
         raise ValueError(f"「{p['label']}」不能用两段式采样，请改成全分辨率")
     p["two_stage"] = bool(two_stage)
     p["low_steps"] = LOW_STEPS if two_stage else 0
+    if p.get("variants"):
+        p["variant"] = "ref" if (task or "Ref2VA") in REF_TASKS else "fl"
+        p.update(p["variants"][p["variant"]])
     repo, path = p["unet_blackwell"] if blackwell(gpu) and "unet_blackwell" in p else p["unet"]
     p["files"] = {"unet": (repo, path, "diffusion_models"), "te": TE[p["te"]], "vae": VIDEO_VAE[p["vae"]]}
+    if p.get("lora"):
+        p["files"]["lora"] = p["lora"]
     return p
 
 
 def required_files(pid, gpu=None):
-    """What a model cannot run without, in download order."""
+    """What a model cannot run without, in download order (every variant's weights and turbo LoRA)."""
     p = spec(pid, gpu)
-    return [p["files"]["unet"], p["files"]["te"], p["files"]["vae"], AUDIO_VAE]
+    out = []
+    for task in [VARIANT_TASK[v] for v in p.get("variants", ())] or [None]:
+        q = spec(pid, gpu, task=task)
+        out += [f for f in (q["files"]["unet"], q["files"].get("lora")) if f and f not in out]
+    return out + [p["files"]["te"], p["files"]["vae"], AUDIO_VAE]
 
 
 def files(pid, gpu=None):
@@ -210,11 +239,11 @@ def available(gpu, has_file, has_node):
     return out
 
 
-def timing_key(pid, gpu=None, sparse=None, two_stage=False):
-    """The stats.json name for this model's step times. Two-stage sampling and a non-default attention change
-    the step times several-fold at 1080P, so each combination is timed apart (the defaults keep the bare id)."""
-    p = spec(pid, gpu, sparse, two_stage)
-    key = p["id"] + ("+2pass" if p["two_stage"] else "")
+def timing_key(pid, gpu=None, sparse=None, two_stage=False, task=None):
+    """The stats.json name for this model's step times. Two-stage sampling, a non-default attention and a
+    per-task variant change the step times, so each combination is timed apart (the defaults keep the bare id)."""
+    p = spec(pid, gpu, sparse, two_stage, task)
+    key = p["id"] + (f"+{p['variant']}" if p.get("variant") else "") + ("+2pass" if p["two_stage"] else "")
     if p["sparse"] != p["sparse_default"]:
         key += "+sparse" if p["sparse"] else "+dense"
     return key
@@ -249,6 +278,17 @@ def set_seed(wf, seed):
         wf[k]["inputs"]["seed"] = seed
 
 
+def insert_lora(wf, lora_name, strength=1.0, node_id="tl"):
+    """Hang a LoRA right after the UNET loader, ahead of everything that used the bare model."""
+    unet = next(k for k, n in wf.items() if n["class_type"] == "UNETLoader")
+    for node in wf.values():
+        for k, v in node["inputs"].items():
+            if v == [unet, 0]:
+                node["inputs"][k] = [node_id, 0]
+    wf[node_id] = {"class_type": "LoraLoaderModelOnly",
+                   "inputs": {"model": [unet, 0], "lora_name": lora_name, "strength_model": strength}}
+
+
 def two_stage_sampler(wf, node_id):
     """Turn a SamplerCustom into SelfLift's two-stage sampler on the same links. Its LATENT output 0 is the
     same, so the decoders need no rewiring; it also takes the video VAE for the latent upscale."""
@@ -260,12 +300,12 @@ def two_stage_sampler(wf, node_id):
         "transition_step": LOW_STEPS, "upscaler_model": name(UPSCALER), **SELFLIFT}}
 
 
-def apply(wf, pid, gpu=None, kind="video", sparse=None, keep_loras=(), two_stage=False):
+def apply(wf, pid, gpu=None, kind="video", sparse=None, keep_loras=(), two_stage=False, task=None):
     """Rewire a built graph (WF.json or DH.json) for a model and the job's choices. Run it last, after the
     request-specific nodes are in, so the bypasses rewire those too. sparse overrides the attention;
     keep_loras are the LoRA node ids the job hangs (the 动作 group while 动作强度 is not 关), every other LoRA
-    is bypassed; two_stage swaps the sampler for SelfLift's."""
-    p = spec(pid, gpu, sparse, two_stage)
+    is bypassed; two_stage swaps the sampler for SelfLift's; task picks a per-task variant (DH counts as Ref2VA)."""
+    p = spec(pid, gpu, sparse, two_stage, "DH" if kind == "dh" else task)
     for node in wf.values():
         ct, i = node["class_type"], node["inputs"]
         if ct == "UNETLoader":
@@ -280,6 +320,11 @@ def apply(wf, pid, gpu=None, kind="video", sparse=None, keep_loras=(), two_stage
     if not p["sparse"]:
         for k in nodes_of(wf, "BlockSparseAttention", "ModelAttentionBackend"):
             bypass(wf, k)
+    if p["files"].get("lora"):  # a model's own turbo LoRA, always at full strength
+        insert_lora(wf, name(p["files"]["lora"]))
+    if p["shift"] is None:  # sample on the model's own sigma shift, as the official templates do
+        for k in nodes_of(wf, "MiniMaxH3SigmaShift"):
+            bypass(wf, k)
     if kind == "dh":
         for k in nodes_of(wf, "KSampler"):
             wf[k]["inputs"]["sampler_name"], wf[k]["inputs"]["steps"] = p["dh"]
@@ -292,6 +337,8 @@ def apply(wf, pid, gpu=None, kind="video", sparse=None, keep_loras=(), two_stage
         else:  # simple, also what SelfLift samples on
             wf[k] = {"class_type": "BasicScheduler",
                      "inputs": {"model": model, "steps": steps, "scheduler": "simple", "denoise": 1}}
+    for k in nodes_of(wf, "KSamplerSelect"):
+        wf[k]["inputs"]["sampler_name"] = p["sampler"]
     if p["two_stage"]:
         for k in nodes_of(wf, "SamplerCustom"):
             two_stage_sampler(wf, k)

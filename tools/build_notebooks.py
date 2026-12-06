@@ -53,7 +53,7 @@ TOYBOX = [
 
 | 选项 | 内容 |
 |---|---|
-| **生产模式**（模型） | 下表四种，默认高质量 |
+| **生产模式**（模型） | 下表五种，默认高质量 |
 | **采样** | 自动（1080P 用两段式，480P／720P 用全分辨率）／两段式（快：前 4 步低分辨率，潜空间放大后再跑 4 步全分辨率）／全分辨率（细：8 步都在目标分辨率） |
 | **注意力** | 自动／稀疏（快）／完整（细）；L4 这类小卡固定稀疏 |
 | **动作强度** | 关＝不挂 LoRA；低／中／高＝挂上动作组 LoRA（⚙ 设置里分组） |
@@ -63,9 +63,10 @@ TOYBOX = [
 | 极致画质（dmad_pdmd BF16） | BF16 主模型＋BF16 文本编码器＋FP16 VAE | 75 GiB 以上（A100 80GB、G4） | 98 GB |
 | 高质量（dmad_pdmd INT8，默认） | TriPRISM dmad_pdmd：社区三模型合并，内置 DMAD＋PDMD 8 步加速 | L4 起 | 41 GB（大卡 46 GB） |
 | 官方底模（Hybrid DMAD-PDMD INT8） | 官方 MiniMax H3 首尾帧版＋参考版分层混合（不掺社区模型），同样内置 DMAD＋PDMD；其他设置和高质量完全一样 | L4 起 | 40 GB（大卡 45 GB） |
+| 官方（Turbo LoRA） | MiniMax 官方 INT8＋官方 turbo LoRA，照 Comfy-Org 官方模板：参考生成用 ref2va 4 步，首尾帧／纯文字用 fl2va 8 步，res_multistep；新项目最常见的做法；不能两段式 | L4 起 | 约 62 GB（两个模型） |
 | 高速（FastH3 Omni） | G4 用 NVFP4，其他卡用 INT8；**只能用于参考生成**，不能两段式、不挂 LoRA | 38 GiB 以上 | 35 GB（G4）／44 GB |
 
-- 画质排序是根据模型精度推测的，还没有实测对比；最值得比的是高质量和官方底模（产品、物件还原度可能不同），以及两段式和全分辨率。
+- 画质排序是根据模型精度推测的，还没有实测对比；最值得比的是高质量、官方底模和官方（产品、物件还原度可能不同），以及两段式和全分辨率。
 - 文本编码器、VAE、4 个 Toybox LoRA 和两段式用的潜空间放大器只下载一次；32 GiB 以上的卡用 FP16 VAE、注意力默认完整；显卡不够的模型勾了也会自动跳过。
 - 停用：「标准（TurboFusion）」和「基础（PRISM＋SelfLift）」；旧任务、短片记录、旧笔记本副本里的它们都会自动改用高质量（基础的两段式现在任何模型都能选）。
 - 视频位移 12、音频位移 3，Euler＋simple 8 步；LoRA 与放大器镜像在 [dseditor/minimax-h3-studio-assets](https://huggingface.co/dseditor/minimax-h3-studio-assets)（各文件来源见该页）；授权依照各来源模型
@@ -84,6 +85,8 @@ SAVE_API_KEYS = False  #@param {type:"boolean"}
 高质量 = True  #@param {type:"boolean"}
 #@markdown 官方底模（Hybrid DMAD-PDMD INT8）：官方权重分层混合，除了主模型设置和高质量一样，L4 起，约 40 GB（和高质量一起装只多 19 GB）
 官方底模 = False  #@param {type:"boolean"}
+#@markdown 官方（Turbo LoRA）：MiniMax 官方 ref2va／fl2va INT8＋官方 turbo LoRA（照 Comfy-Org 官方模板），L4 起，约 62 GB
+官方 = False  #@param {type:"boolean"}
 #@markdown 高速（FastH3 Omni）：只能用于参考生成，要 38 GiB 以上的卡，约 35～44 GB
 高速 = False  #@param {type:"boolean"}
 import importlib, json, os, shutil, subprocess, sys, time, urllib.request
@@ -206,7 +209,7 @@ from huggingface_hub import HfApi, hf_hub_download
 sys.path.insert(0, str(APP))
 import profiles
 importlib.reload(profiles)
-WANT = {'quality': 极致画质, 'balanced': 高质量, 'hybrid': 官方底模, 'speed': 高速}
+WANT = {'quality': 极致画质, 'balanced': 高质量, 'hybrid': 官方底模, 'official': 官方, 'speed': 高速}
 MODES = []
 for pid, on in WANT.items():
     why = on and profiles.hardware_problem(pid, GPU)

@@ -114,7 +114,8 @@ ComfyUI 仍在執行時會接回排隊或生成中的工作。Colab 重新啟動
 
 每條任務分別選四樣（網頁上的四個選項），互不影響：**模型**（`profiles.PROFILES`）、**採樣**（兩段式或全解析度）、**注意力**（稀疏或完整）、**動作強度**（動作組 LoRA）。
 
-- **模型**：`ORDER` 按推測的畫質從高到低排：極致畫質（dmad_pdmd BF16）、高質量（dmad_pdmd INT8，`DEFAULT`）、官方底模（Hybrid DMAD-PDMD INT8）、高速（FastH3 Omni）。每個模型只記主模型、文字編碼器、影片 VAE、顯存門檻，以及能不能掛 LoRA（`action_loras`）、能不能兩段式（`two_stage_ok`）；共用的 Euler＋simple 8 步、數字人的 Euler 8 步由迴圈補上。
+- **模型**：`ORDER` 按推測的畫質從高到低排：極致畫質（dmad_pdmd BF16）、高質量（dmad_pdmd INT8，`DEFAULT`）、官方底模（Hybrid DMAD-PDMD INT8）、官方（Turbo LoRA）、高速（FastH3 Omni）。每個模型只記主模型、文字編碼器、影片 VAE、顯存門檻，以及能不能掛 LoRA（`action_loras`）、能不能兩段式（`two_stage_ok`）；共用的 Euler＋simple 8 步、數字人的 Euler 8 步由迴圈補上。
+- **官方（Turbo LoRA）**：照 Comfy-Org 官方範本（`video_minimax_h3_r2v`／`_i2v`／`_t2v`）。它有兩個變體（`variants`）：參考生成與 🗣 數字人用 `ref`（ref2va pruned INT8＋`ref2v_turbo_4step` LoRA，4 步），首尾幀與純文字用 `fl`（fl2va pruned INT8＋`fl2v_turbo_8step` LoRA，8 步）。`spec(task=...)` 依任務挑變體；`apply()` 用 `insert_lora()` 把 turbo LoRA 接在 UNET 後面（強度 1.0），採樣器改 `res_multistep`，並旁路 MiniMaxH3SigmaShift（官方範本不設 shift）。SelfLift 只接受 Euler，所以這個模型不能兩段式。計時鍵帶變體（`official+ref`、`official+fl`）。
 - **停用的 id**：`LEGACY = {"turbofusion": "balanced", "classic": "balanced"}`。`PROFILES[...]`、`spec()`、送件時的 `resolve()` 都把舊 id 換成高質量，所以舊任務重新排隊、短片 Agent 續跑、舊筆記本副本的 ① 都照常運作；網頁的 `RETIRED_MODES` 讓舊任務卡照樣顯示名稱。
 - **採樣**：`server.sampling_choice()` 決定：「自動」在 1080P 用兩段式、480P／720P 用全解析度；「兩段式」在模型不支援或沒裝好時直接拒絕並說明原因；「全解析度」照舊。兩段式時 `profiles.apply(two_stage=True)` 把模板裡的 SamplerCustom 換成 **SelfLiftH3Sampler**（同樣的連線，另接影片 VAE；前 `LOW_STEPS`＝4 步在 0.6 倍低解析度跑，用 `UPSCALER` 潛空間放大後再跑 4 步；參數在 `SELFLIFT`，是原本基礎模式的設定）。可用性看 `two_stage_problem()`：要有 SelfLift 節點和放大器檔案。
 - **注意力**：自動＝小卡（低於 32 GiB，L4 是 22.5）固定稀疏並用 INT8 影片 VAE，大卡用 FP16 VAE、完整注意力；「稀疏（快）」在大卡上也保留 BlockSparseAttention（tau 1.3、前 20% 步完整、條件與音訊列保持完整計算）。實測 G4 上 1080P 15 秒，全解析度完整注意力約 30 分鐘；720P 15 秒稀疏約 3 分鐘。
